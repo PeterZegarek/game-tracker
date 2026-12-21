@@ -1,0 +1,561 @@
+//! SQLite storage. One row per game; everything the user writes lives here.
+//!
+//! A new connection is opened for each operation. That keeps the code simple,
+//! and SQLite opens a local file in well under a millisecond.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+pub type DbResult<T> = Result<T, String>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Playing,
+    Backlog,
+    Wishlist,
+    Paused,
+    Finished,
+    Dropped,
+}
+
+impl Status {
+    pub const ALL: [Status; 6] = [
+        Status::Playing,
+        Status::Backlog,
+        Status::Wishlist,
+        Status::Paused,
+        Status::Finished,
+        Status::Dropped,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Playing => "playing",
+            Status::Backlog => "backlog",
+            Status::Wishlist => "wishlist",
+            Status::Paused => "paused",
+            Status::Finished => "finished",
+            Status::Dropped => "dropped",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Playing => "Playing",
+            Status::Backlog => "Backlog",
+            Status::Wishlist => "Wishlist",
+            Status::Paused => "Paused",
+            Status::Finished => "Finished",
+            Status::Dropped => "Dropped",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Status> {
+        Status::ALL.into_iter().find(|status| status.as_str() == s)
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Which kind of run the logged hours describe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoursCategory {
+    Main,
+    MainExtras,
+    Completionist,
+}
+
+impl HoursCategory {
+    pub const ALL: [HoursCategory; 3] = [
+        HoursCategory::Main,
+        HoursCategory::MainExtras,
+        HoursCategory::Completionist,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HoursCategory::Main => "main",
+            HoursCategory::MainExtras => "main_extras",
+            HoursCategory::Completionist => "completionist",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HoursCategory::Main => "Main story",
+            HoursCategory::MainExtras => "Main + extras",
+            HoursCategory::Completionist => "Completionist",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<HoursCategory> {
+        HoursCategory::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Game {
+    pub id: i64,
+    pub igdb_id: Option<i64>,
+    pub title: String,
+    pub cover_url: Option<String>,
+    pub release_year: Option<i32>,
+    /// Platforms the user owns or played it on, comma separated ("Steam, Switch").
+    pub platforms: String,
+    pub status: Status,
+    /// Priority in the backlog: lower comes first.
+    pub backlog_pos: Option<i64>,
+    /// 1 to 10. Shown as 0.5 to 5 stars when that display is chosen.
+    pub rating: Option<i64>,
+    /// Order among games with the same rating: lower is better.
+    pub rank_in_score: Option<i64>,
+    pub hours: Option<f64>,
+    pub hours_category: Option<HoursCategory>,
+    pub thoughts: String,
+    /// Dates are stored as YYYY-MM-DD text, which is what HTML date inputs use.
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub completed_100: bool,
+    pub is_dlc: bool,
+    /// For DLC tracked as its own entry: the base game it belongs to.
+    pub parent_id: Option<i64>,
+    /// IGDB time-to-beat estimates, in seconds.
+    pub ttb_hastily: Option<i64>,
+    pub ttb_normally: Option<i64>,
+    pub ttb_completely: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// What we know about a game when adding it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NewGame {
+    pub igdb_id: Option<i64>,
+    pub title: String,
+    pub cover_url: Option<String>,
+    pub release_year: Option<i32>,
+    pub platforms: String,
+}
+
+/// Columns that hold a manual sort order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortColumn {
+    Backlog,
+    RankInScore,
+}
+
+impl SortColumn {
+    fn column(self) -> &'static str {
+        match self {
+            SortColumn::Backlog => "backlog_pos",
+            SortColumn::RankInScore => "rank_in_score",
+        }
+    }
+}
+
+/// Each entry upgrades the schema by one version. Never edit an entry once
+/// released; add a new one instead.
+const MIGRATIONS: &[&str] = &[
+    // v1
+    "CREATE TABLE games (
+        id              INTEGER PRIMARY KEY,
+        igdb_id         INTEGER UNIQUE,
+        title           TEXT NOT NULL,
+        cover_url       TEXT,
+        release_year    INTEGER,
+        platforms       TEXT NOT NULL DEFAULT '',
+        status          TEXT NOT NULL CHECK (status IN
+                            ('playing','backlog','wishlist','paused','finished','dropped')),
+        backlog_pos     INTEGER,
+        rating          INTEGER CHECK (rating BETWEEN 1 AND 10),
+        rank_in_score   INTEGER,
+        hours           REAL,
+        hours_category  TEXT CHECK (hours_category IN ('main','main_extras','completionist')),
+        thoughts        TEXT NOT NULL DEFAULT '',
+        start_date      TEXT,
+        end_date        TEXT,
+        completed_100   INTEGER NOT NULL DEFAULT 0,
+        is_dlc          INTEGER NOT NULL DEFAULT 0,
+        parent_id       INTEGER REFERENCES games(id) ON DELETE SET NULL,
+        ttb_hastily     INTEGER,
+        ttb_normally    INTEGER,
+        ttb_completely  INTEGER,
+        created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX games_status ON games(status);",
+];
+
+const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, platforms, status,
+    backlog_pos, rating, rank_in_score, hours, hours_category, thoughts, start_date, end_date,
+    completed_100, is_dlc, parent_id, ttb_hastily, ttb_normally, ttb_completely,
+    created_at, updated_at FROM games";
+
+fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
+    let status: String = row.get("status")?;
+    let category: Option<String> = row.get("hours_category")?;
+    Ok(Game {
+        id: row.get("id")?,
+        igdb_id: row.get("igdb_id")?,
+        title: row.get("title")?,
+        cover_url: row.get("cover_url")?,
+        release_year: row.get("release_year")?,
+        platforms: row.get("platforms")?,
+        status: Status::parse(&status).unwrap_or(Status::Backlog),
+        backlog_pos: row.get("backlog_pos")?,
+        rating: row.get("rating")?,
+        rank_in_score: row.get("rank_in_score")?,
+        hours: row.get("hours")?,
+        hours_category: category.as_deref().and_then(HoursCategory::parse),
+        thoughts: row.get("thoughts")?,
+        start_date: row.get("start_date")?,
+        end_date: row.get("end_date")?,
+        completed_100: row.get("completed_100")?,
+        is_dlc: row.get("is_dlc")?,
+        parent_id: row.get("parent_id")?,
+        ttb_hastily: row.get("ttb_hastily")?,
+        ttb_normally: row.get("ttb_normally")?,
+        ttb_completely: row.get("ttb_completely")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+fn err(e: rusqlite::Error) -> String {
+    e.to_string()
+}
+
+/// Empty strings from form fields become NULL.
+fn non_empty(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Db {
+    path: PathBuf,
+}
+
+impl Db {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Db { path: path.into() }
+    }
+
+    #[cfg(test)]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn connect(&self) -> DbResult<Connection> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let conn = Connection::open(&self.path).map_err(err)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(err)?;
+        Ok(conn)
+    }
+
+    /// Creates the database if needed and applies any pending migrations.
+    pub fn init(&self) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(err)?;
+        for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            let tx = conn.transaction().map_err(err)?;
+            tx.execute_batch(sql).map_err(err)?;
+            tx.execute_batch(&format!("PRAGMA user_version = {}", index + 1))
+                .map_err(err)?;
+            tx.commit().map_err(err)?;
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, id: i64) -> DbResult<Option<Game>> {
+        let conn = self.connect()?;
+        conn.query_row(&format!("{SELECT_GAME} WHERE id = ?1"), [id], game_from_row)
+            .optional()
+            .map_err(err)
+    }
+
+    pub fn all(&self) -> DbResult<Vec<Game>> {
+        self.query(&format!("{SELECT_GAME} ORDER BY title COLLATE NOCASE"), [])
+    }
+
+    pub fn by_status(&self, status: Status) -> DbResult<Vec<Game>> {
+        let order = match status {
+            Status::Backlog => "backlog_pos IS NULL, backlog_pos, id",
+            Status::Finished => "rating IS NULL, rating DESC, rank_in_score, title COLLATE NOCASE",
+            _ => "updated_at DESC",
+        };
+        self.query(
+            &format!("{SELECT_GAME} WHERE status = ?1 ORDER BY {order}"),
+            [status.as_str()],
+        )
+    }
+
+    /// Every rated game, best first: by score, then by manual rank within the score.
+    pub fn ranked(&self) -> DbResult<Vec<Game>> {
+        self.query(
+            &format!(
+                "{SELECT_GAME} WHERE rating IS NOT NULL
+                 ORDER BY rating DESC, rank_in_score IS NULL, rank_in_score, title COLLATE NOCASE"
+            ),
+            [],
+        )
+    }
+
+    /// IGDB ids already in the library, to mark search results.
+    pub fn igdb_ids(&self) -> DbResult<Vec<i64>> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT igdb_id FROM games WHERE igdb_id IS NOT NULL")
+            .map_err(err)?;
+        let ids = stmt.query_map([], |row| row.get(0)).map_err(err)?;
+        ids.collect::<Result<_, _>>().map_err(err)
+    }
+
+    fn query(&self, sql: &str, params: impl rusqlite::Params) -> DbResult<Vec<Game>> {
+        let conn = self.connect()?;
+        let mut stmt = conn.prepare(sql).map_err(err)?;
+        let rows = stmt.query_map(params, game_from_row).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
+    /// Adds a game. New backlog games go to the bottom of the backlog.
+    pub fn insert(&self, game: &NewGame, status: Status) -> DbResult<i64> {
+        let conn = self.connect()?;
+        let backlog_pos = match status {
+            Status::Backlog => Some(next_position(&conn, SortColumn::Backlog, None)?),
+            _ => None,
+        };
+        conn.execute(
+            "INSERT INTO games (igdb_id, title, cover_url, release_year, platforms, status, backlog_pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                game.igdb_id,
+                game.title.trim(),
+                game.cover_url,
+                game.release_year,
+                game.platforms,
+                status.as_str(),
+                backlog_pos
+            ],
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                "That game is already in your library".to_string()
+            }
+            other => other.to_string(),
+        })?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Saves every user-editable field. Keeps sort positions consistent:
+    /// a game that enters the backlog goes to its bottom, and a game whose
+    /// rating changes goes to the bottom of its new score.
+    pub fn update(&self, game: &Game) -> DbResult<()> {
+        let old = self.get(game.id)?.ok_or("Game not found")?;
+        let conn = self.connect()?;
+
+        let mut backlog_pos = game.backlog_pos;
+        if game.status == Status::Backlog
+            && (old.status != Status::Backlog || backlog_pos.is_none())
+        {
+            backlog_pos = Some(next_position(&conn, SortColumn::Backlog, None)?);
+        }
+
+        let mut rank_in_score = game.rank_in_score;
+        if game.rating != old.rating || (game.rating.is_some() && rank_in_score.is_none()) {
+            rank_in_score = match game.rating {
+                Some(score) => Some(next_position(&conn, SortColumn::RankInScore, Some(score))?),
+                None => None,
+            };
+        }
+
+        conn.execute(
+            "UPDATE games SET
+                title = ?2, platforms = ?3, status = ?4, backlog_pos = ?5, rating = ?6,
+                rank_in_score = ?7, hours = ?8, hours_category = ?9, thoughts = ?10,
+                start_date = ?11, end_date = ?12, completed_100 = ?13, is_dlc = ?14,
+                parent_id = ?15, updated_at = datetime('now')
+             WHERE id = ?1",
+            params![
+                game.id,
+                game.title.trim(),
+                game.platforms.trim(),
+                game.status.as_str(),
+                backlog_pos,
+                game.rating,
+                rank_in_score,
+                game.hours,
+                game.hours_category.map(HoursCategory::as_str),
+                game.thoughts,
+                non_empty(&game.start_date),
+                non_empty(&game.end_date),
+                game.completed_100,
+                game.is_dlc,
+                if game.is_dlc { game.parent_id } else { None },
+            ],
+        )
+        .map_err(err)?;
+        Ok(())
+    }
+
+    pub fn set_time_to_beat(
+        &self,
+        id: i64,
+        hastily: Option<i64>,
+        normally: Option<i64>,
+        completely: Option<i64>,
+    ) -> DbResult<()> {
+        let conn = self.connect()?;
+        conn.execute(
+            "UPDATE games SET ttb_hastily = ?2, ttb_normally = ?3, ttb_completely = ?4 WHERE id = ?1",
+            params![id, hastily, normally, completely],
+        )
+        .map_err(err)?;
+        Ok(())
+    }
+
+    /// Stores a manual order: the first id gets position 0, the next 1, and so on.
+    pub fn reorder(&self, column: SortColumn, ids_in_order: &[i64]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        {
+            let sql = format!("UPDATE games SET {} = ?1 WHERE id = ?2", column.column());
+            let mut stmt = tx.prepare(&sql).map_err(err)?;
+            for (position, id) in ids_in_order.iter().enumerate() {
+                stmt.execute(params![position as i64, id]).map_err(err)?;
+            }
+        }
+        tx.commit().map_err(err)
+    }
+
+    pub fn delete(&self, id: i64) -> DbResult<()> {
+        let conn = self.connect()?;
+        conn.execute("DELETE FROM games WHERE id = ?1", [id])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// Copies the whole database into a new file, safely even while in use.
+    pub fn backup_to(&self, target: &Path) -> DbResult<()> {
+        let conn = self.connect()?;
+        conn.execute("VACUUM INTO ?1", [target.to_string_lossy()])
+            .map_err(err)?;
+        Ok(())
+    }
+}
+
+/// One past the largest position, so the item lands at the bottom.
+/// For ranks, only games with the same score count.
+fn next_position(conn: &Connection, column: SortColumn, score: Option<i64>) -> DbResult<i64> {
+    let col = column.column();
+    let max: Option<i64> = match score {
+        Some(score) => conn.query_row(
+            &format!("SELECT MAX({col}) FROM games WHERE rating = ?1"),
+            [score],
+            |row| row.get(0),
+        ),
+        None => conn.query_row(&format!("SELECT MAX({col}) FROM games"), [], |row| {
+            row.get(0)
+        }),
+    }
+    .map_err(err)?;
+    Ok(max.map_or(0, |m| m + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db() -> Db {
+        let dir = std::env::temp_dir().join(format!(
+            "game-tracker-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = Db::new(dir.join("games.sqlite"));
+        db.init().unwrap();
+        db
+    }
+
+    fn add(db: &Db, title: &str, status: Status) -> i64 {
+        let game = NewGame {
+            title: title.into(),
+            ..Default::default()
+        };
+        db.insert(&game, status).unwrap()
+    }
+
+    #[test]
+    fn backlog_appends_and_reorders() {
+        let db = temp_db();
+        let a = add(&db, "A", Status::Backlog);
+        let b = add(&db, "B", Status::Backlog);
+        let c = add(&db, "C", Status::Backlog);
+        let titles = |db: &Db| {
+            db.by_status(Status::Backlog)
+                .unwrap()
+                .into_iter()
+                .map(|g| g.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&db), ["A", "B", "C"]);
+        db.reorder(SortColumn::Backlog, &[c, a, b]).unwrap();
+        assert_eq!(titles(&db), ["C", "A", "B"]);
+    }
+
+    #[test]
+    fn rating_change_moves_to_bottom_of_new_score() {
+        let db = temp_db();
+        let a = add(&db, "A", Status::Finished);
+        let b = add(&db, "B", Status::Finished);
+        for id in [a, b] {
+            let mut g = db.get(id).unwrap().unwrap();
+            g.rating = Some(8);
+            db.update(&g).unwrap();
+        }
+        let ranked: Vec<_> = db.ranked().unwrap().into_iter().map(|g| g.title).collect();
+        assert_eq!(ranked, ["A", "B"]);
+        db.reorder(SortColumn::RankInScore, &[b, a]).unwrap();
+        let ranked: Vec<_> = db.ranked().unwrap().into_iter().map(|g| g.title).collect();
+        assert_eq!(ranked, ["B", "A"]);
+    }
+
+    #[test]
+    fn duplicate_igdb_id_is_rejected() {
+        let db = temp_db();
+        let game = NewGame {
+            igdb_id: Some(42),
+            title: "X".into(),
+            ..Default::default()
+        };
+        db.insert(&game, Status::Backlog).unwrap();
+        assert!(db.insert(&game, Status::Wishlist).is_err());
+    }
+
+    #[test]
+    fn backup_creates_a_copy() {
+        let db = temp_db();
+        add(&db, "A", Status::Playing);
+        let target = db.path().with_file_name("backup.sqlite");
+        db.backup_to(&target).unwrap();
+        assert_eq!(Db::new(&target).all().unwrap().len(), 1);
+    }
+}

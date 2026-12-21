@@ -1,0 +1,25 @@
+[package]
+name = "game-tracker"
+version = "0.1.0"
+edition = "2024"
+description = "Local-first desktop game tracker"
+publish = false
+
+[dependencies]
+dioxus = { version = "0.7.10", features = ["desktop"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+# native-tls uses the OS TLS stack, so no extra build tools are needed on Windows or macOS.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "charset", "json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+csv = "1.4"
+directories = "6"
+rfd = "0.18"
+
+[profile.dev]
+# Keeps debug builds fast while making dependencies reasonably quick at runtime.
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 2

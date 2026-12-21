@@ -1,0 +1,182 @@
+//! IGDB catalog lookups (https://api-docs.igdb.com).
+//!
+//! IGDB authenticates with a Twitch developer app. The client id and secret
+//! come from the user's local config and are never compiled into the app.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use chrono::Datelike;
+use serde::Deserialize;
+
+const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
+const API_URL: &str = "https://api.igdb.com/v4";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Credentials {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchResult {
+    pub igdb_id: i64,
+    pub title: String,
+    pub release_year: Option<i32>,
+    pub cover_url: Option<String>,
+    pub platforms: Vec<String>,
+}
+
+/// IGDB's community time-to-beat estimates, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+pub struct TimeToBeat {
+    pub hastily: Option<i64>,
+    pub normally: Option<i64>,
+    pub completely: Option<i64>,
+}
+
+struct CachedToken {
+    client_id: String,
+    token: String,
+    expires_at: Instant,
+}
+
+/// Twitch tokens last about 60 days, so one token is reused across calls.
+static TOKEN: Mutex<Option<CachedToken>> = Mutex::new(None);
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .expect("HTTP client should build")
+}
+
+async fn access_token(creds: &Credentials) -> Result<String, String> {
+    if let Some(cached) = TOKEN.lock().unwrap().as_ref()
+        && cached.client_id == creds.client_id
+        && cached.expires_at > Instant::now()
+    {
+        return Ok(cached.token.clone());
+    }
+
+    #[derive(Deserialize)]
+    struct TokenResponse {
+        access_token: String,
+        expires_in: u64,
+    }
+
+    let response = http()
+        .post(TOKEN_URL)
+        .query(&[
+            ("client_id", creds.client_id.trim()),
+            ("client_secret", creds.client_secret.trim()),
+            ("grant_type", "client_credentials"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Twitch: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Twitch rejected the IGDB credentials ({}). Check the client id and secret in Settings.",
+            response.status()
+        ));
+    }
+    let body: TokenResponse = response.json().await.map_err(|e| e.to_string())?;
+
+    // Renew a minute early so a token never expires mid-request.
+    let lifetime = Duration::from_secs(body.expires_in.saturating_sub(60));
+    *TOKEN.lock().unwrap() = Some(CachedToken {
+        client_id: creds.client_id.clone(),
+        token: body.access_token.clone(),
+        expires_at: Instant::now() + lifetime,
+    });
+    Ok(body.access_token)
+}
+
+/// Sends an Apicalypse query (IGDB's query language) to one endpoint.
+async fn post<T: for<'de> Deserialize<'de>>(
+    creds: &Credentials,
+    endpoint: &str,
+    query: String,
+) -> Result<T, String> {
+    let token = access_token(creds).await?;
+    let response = http()
+        .post(format!("{API_URL}/{endpoint}"))
+        .header("Client-ID", creds.client_id.trim())
+        .header("Authorization", format!("Bearer {token}"))
+        .body(query)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach IGDB: {e}"))?;
+    let status = response.status();
+    if status.as_u16() == 401 {
+        *TOKEN.lock().unwrap() = None; // Force a fresh token next time.
+    }
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(format!("IGDB returned {status}: {text}"));
+    }
+    response
+        .json()
+        .await
+        .map_err(|e| format!("Unexpected IGDB response: {e}"))
+}
+
+pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>, String> {
+    #[derive(Deserialize)]
+    struct Cover {
+        image_id: String,
+    }
+    #[derive(Deserialize)]
+    struct Platform {
+        abbreviation: Option<String>,
+        name: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct RawGame {
+        id: i64,
+        name: String,
+        first_release_date: Option<i64>,
+        cover: Option<Cover>,
+        #[serde(default)]
+        platforms: Vec<Platform>,
+    }
+
+    // Quotes and backslashes would break out of the search string.
+    let cleaned: String = text.chars().filter(|c| *c != '"' && *c != '\\').collect();
+    let query = format!(
+        "search \"{}\"; fields name, first_release_date, cover.image_id, \
+         platforms.abbreviation, platforms.name; limit 25;",
+        cleaned.trim()
+    );
+    let games: Vec<RawGame> = post(creds, "games", query).await?;
+
+    Ok(games
+        .into_iter()
+        .map(|g| SearchResult {
+            igdb_id: g.id,
+            title: g.name,
+            release_year: g
+                .first_release_date
+                .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+                .map(|date| date.year()),
+            cover_url: g.cover.map(|c| cover_url(&c.image_id)),
+            platforms: g
+                .platforms
+                .into_iter()
+                .filter_map(|p| p.abbreviation.or(p.name))
+                .collect(),
+        })
+        .collect())
+}
+
+pub async fn time_to_beat(creds: &Credentials, igdb_id: i64) -> Result<Option<TimeToBeat>, String> {
+    let query = format!("fields hastily, normally, completely; where game_id = {igdb_id};");
+    let rows: Vec<TimeToBeat> = post(creds, "game_time_to_beats", query).await?;
+    Ok(rows.into_iter().next())
+}
+
+/// IGDB serves covers from a CDN; t_cover_big is 264x374.
+pub fn cover_url(image_id: &str) -> String {
+    format!("https://images.igdb.com/igdb/image/upload/t_cover_big/{image_id}.jpg")
+}

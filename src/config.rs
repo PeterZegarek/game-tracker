@@ -1,0 +1,75 @@
+//! App settings, stored as JSON in the OS config folder (never in the repo).
+//!
+//! Linux:   ~/.config/gametracker/config.json
+//! macOS:   ~/Library/Application Support/GameTracker/config.json
+//! Windows: %APPDATA%\GameTracker\config\config.json
+
+use std::path::PathBuf;
+
+use directories::{ProjectDirs, UserDirs};
+use serde::{Deserialize, Serialize};
+
+pub const DB_FILE_NAME: &str = "games.sqlite";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RatingDisplay {
+    /// Show the stored value as-is: 7/10.
+    #[default]
+    OutOfTen,
+    /// Show half the stored value as stars: 7 -> 3.5 stars.
+    Stars,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Folder that holds the database, backups and exports.
+    pub data_folder: Option<PathBuf>,
+    /// Twitch developer app credentials, used for IGDB.
+    pub igdb_client_id: String,
+    pub igdb_client_secret: String,
+    pub rating_display: RatingDisplay,
+}
+
+impl Config {
+    fn config_file() -> Option<PathBuf> {
+        ProjectDirs::from("", "", "GameTracker").map(|dirs| dirs.config_dir().join("config.json"))
+    }
+
+    /// Loads the config, falling back to defaults if it is missing or unreadable.
+    pub fn load() -> Self {
+        Self::config_file()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_file().ok_or("Could not find a config folder on this system")?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| e.to_string())
+    }
+
+    /// The chosen data folder, or Documents/GameTracker if none was chosen yet.
+    pub fn data_folder(&self) -> PathBuf {
+        if let Some(folder) = &self.data_folder {
+            return folder.clone();
+        }
+        let base = UserDirs::new()
+            .and_then(|dirs| dirs.document_dir().map(|d| d.to_path_buf()))
+            .or_else(|| UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("GameTracker")
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.data_folder().join(DB_FILE_NAME)
+    }
+
+    pub fn has_igdb_credentials(&self) -> bool {
+        !self.igdb_client_id.trim().is_empty() && !self.igdb_client_secret.trim().is_empty()
+    }
+}
