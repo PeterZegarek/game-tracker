@@ -16,6 +16,7 @@ chrono = "0.4"
 csv = "1.4"
 directories = "6"
 rfd = "0.18"
+tokio = { version = "1", features = ["time"] }
 
 [profile.dev]
 # Keeps debug builds fast while making dependencies reasonably quick at runtime.

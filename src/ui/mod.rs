@@ -1,29 +1,40 @@
 //! The user interface. Shared state lives in `AppState`, which every
-//! component can read with `use_context::<AppState>()`.
+//! component reads with `use_context::<AppState>()`.
 
-mod add_game;
-mod backlog;
-mod game_detail;
-mod library;
-mod ranking;
+mod add;
+mod cover;
+mod detail;
+mod finish;
+mod home;
+mod lists;
+mod picker;
 mod settings;
-mod sortable;
 
+use dioxus::desktop::tao::event::{Event, WindowEvent};
+use dioxus::desktop::use_wry_event_handler;
 use dioxus::prelude::*;
 
 use crate::config::{Config, RatingDisplay};
-use crate::db::{Db, Status};
+use crate::db::{Db, MyPlatform};
 use crate::export;
+use crate::platforms;
 
 /// Plain CSS, compiled into the app so `cargo run` works without extra tooling.
 const CSS: &str = include_str!("../../assets/main.css");
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum View {
-    Status(Status),
-    Ranking,
-    AddGame,
+    Rankings,
+    Lists,
     Settings,
+}
+
+/// Dialogs drawn over the current view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Modal {
+    Add,
+    Finish(i64),
+    Platforms,
 }
 
 /// State shared by the whole app. Signals are cheap handles, so this is `Copy`.
@@ -31,9 +42,12 @@ pub enum View {
 pub struct AppState {
     pub config: Signal<Config>,
     pub view: Signal<View>,
+    pub modal: Signal<Option<Modal>>,
     /// The game open in the side panel.
     pub selected: Signal<Option<i64>>,
-    /// Bumped after every write so lists reload from the database.
+    /// The game being dragged, if any.
+    pub dragging: Signal<Option<i64>>,
+    /// Bumped after every write so views reload from the database.
     pub revision: Signal<u64>,
     pub toast: Signal<Option<Toast>>,
 }
@@ -49,23 +63,26 @@ impl AppState {
         Db::new(self.config.read().db_path())
     }
 
-    /// Call after changing data so every list re-reads the database.
+    /// Call after changing data so every view re-reads the database.
     pub fn refresh(mut self) {
         *self.revision.write() += 1;
     }
 
     pub fn notify(mut self, text: impl Into<String>) {
-        self.toast.set(Some(Toast {
-            text: text.into(),
-            is_error: false,
-        }));
+        let text = text.into();
+        self.toast.set(Some(Toast { text: text.clone(), is_error: false }));
+        // Plain notices fade after a few seconds; errors stay until dismissed.
+        let mut toast = self.toast;
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            if toast.peek().as_ref().is_some_and(|t| t.text == text && !t.is_error) {
+                toast.set(None);
+            }
+        });
     }
 
     pub fn error(mut self, text: impl Into<String>) {
-        self.toast.set(Some(Toast {
-            text: text.into(),
-            is_error: true,
-        }));
+        self.toast.set(Some(Toast { text: text.into(), is_error: true }));
     }
 
     /// Shows an error toast if `result` failed, and returns the value otherwise.
@@ -79,8 +96,82 @@ impl AppState {
         }
     }
 
+    /// Runs a database write, then refreshes the views.
+    pub fn write(self, result: Result<(), String>) {
+        self.check(result);
+        self.refresh();
+    }
+
     pub fn rating_display(&self) -> RatingDisplay {
         self.config.read().rating_display
+    }
+
+    pub fn credentials(&self) -> crate::igdb::Credentials {
+        let config = self.config.read();
+        crate::igdb::Credentials {
+            client_id: config.igdb_client_id.clone(),
+            client_secret: config.igdb_client_secret.clone(),
+        }
+    }
+
+    /// The user's platforms with tag colors, read fresh from the database.
+    pub fn platforms(&self) -> Platforms {
+        let _ = (self.revision)();
+        let db = self.db();
+        let mine = self.check(db.my_platforms()).unwrap_or_default();
+        Platforms::new(mine, |name| db.platform_id_for_name(name))
+    }
+}
+
+/// The user's platforms plus what each can run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Platforms {
+    pub list: Vec<PlatformTag>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlatformTag {
+    pub platform: MyPlatform,
+    pub color: &'static str,
+    /// Platform ids whose games this one runs (itself plus older compatible ones).
+    pub plays: Vec<i64>,
+}
+
+impl Platforms {
+    pub fn new(mine: Vec<MyPlatform>, id_for_name: impl Fn(&str) -> Option<i64>) -> Self {
+        let list = mine
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| PlatformTag {
+                color: platforms::tag_color(i, &p),
+                plays: platforms::playable_ids(&p, &id_for_name),
+                platform: p,
+            })
+            .collect();
+        Platforms { list }
+    }
+
+    pub fn tag(&self, id: i64) -> Option<&PlatformTag> {
+        self.list.iter().find(|t| t.platform.igdb_id == id)
+    }
+
+    /// Platforms still owned (not "used to own").
+    pub fn owned(&self) -> impl Iterator<Item = &PlatformTag> {
+        self.list.iter().filter(|t| !t.platform.used_to_own)
+    }
+
+    /// Owned platforms that can run a game listed on `catalog` (natively first).
+    /// An empty catalog (a game added by hand) means any owned platform.
+    pub fn can_run(&self, catalog: &[i64]) -> Vec<&PlatformTag> {
+        if catalog.is_empty() {
+            return self.owned().collect();
+        }
+        let mut native: Vec<&PlatformTag> = self.owned().filter(|t| catalog.contains(&t.platform.igdb_id)).collect();
+        let compat = self
+            .owned()
+            .filter(|t| !catalog.contains(&t.platform.igdb_id) && t.plays.iter().any(|id| catalog.contains(id)));
+        native.extend(compat);
+        native
     }
 }
 
@@ -89,35 +180,59 @@ pub fn App() -> Element {
     let config = use_signal(Config::load);
     let state = use_context_provider(|| AppState {
         config,
-        view: Signal::new(View::Status(Status::Playing)),
+        view: Signal::new(View::Rankings),
+        modal: Signal::new(None),
         selected: Signal::new(None),
+        dragging: Signal::new(None),
         revision: Signal::new(0),
         toast: Signal::new(None),
     });
 
-    // Create the database (or upgrade its schema) once at startup.
+    // Create the database (or upgrade its schema) once, and ask about
+    // platforms on first launch.
     use_hook(move || {
+        let mut state = state;
         state.check(state.db().init());
+        if !state.config.read().platforms_asked {
+            state.modal.set(Some(Modal::Platforms));
+        }
+    });
+
+    // Optional backup when the window closes.
+    use_wry_event_handler(move |event, _| {
+        if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event {
+            let config = state.config.read();
+            if config.backup_on_close && config.db_path().exists() {
+                let _ = export::backup(&state.db(), &config.data_folder());
+            }
+        }
     });
 
     let view = (state.view)();
     let selected = (state.selected)();
+    let modal = (state.modal)();
 
     rsx! {
         style { {CSS} }
         div { class: "app",
-            Sidebar {}
-            main { class: "content",
-                match view {
-                    View::Status(Status::Backlog) => rsx! { backlog::BacklogView {} },
-                    View::Status(status) => rsx! { library::LibraryView { key: "{status}", status } },
-                    View::Ranking => rsx! { ranking::RankingView {} },
-                    View::AddGame => rsx! { add_game::AddGameView {} },
-                    View::Settings => rsx! { settings::SettingsView {} },
+            TopBar {}
+            div { class: "body",
+                main { class: "content",
+                    match view {
+                        View::Rankings => rsx! { home::HomeView {} },
+                        View::Lists => rsx! { lists::ListsView {} },
+                        View::Settings => rsx! { settings::SettingsView {} },
+                    }
+                }
+                if let Some(id) = selected {
+                    detail::GameDetail { key: "{id}", id }
                 }
             }
-            if let Some(id) = selected {
-                game_detail::GameDetail { key: "{id}", id }
+            match modal {
+                Some(Modal::Add) => rsx! { add::AddGame {} },
+                Some(Modal::Finish(id)) => rsx! { finish::FinishGame { key: "{id}", id } },
+                Some(Modal::Platforms) => rsx! { picker::PlatformPicker {} },
+                None => rsx! {},
             }
             ToastView {}
         }
@@ -125,57 +240,46 @@ pub fn App() -> Element {
 }
 
 #[component]
-fn Sidebar() -> Element {
+fn TopBar() -> Element {
     let mut state = use_context::<AppState>();
     let current = (state.view)();
 
-    let nav_item = move |view: View, label: &'static str| {
-        let class = if current == view {
-            "nav-item active"
-        } else {
-            "nav-item"
-        };
-        rsx! {
-            button {
-                class,
-                onclick: move |_| {
-                    state.view.set(view);
-                    state.selected.set(None);
-                },
-                "{label}"
-            }
-        }
+    let mut go = move |view: View| {
+        state.view.set(view);
+        state.selected.set(None);
     };
 
     let backup = move |_| {
-        let data_folder = state.config.read().data_folder();
-        if let Some(path) = state.check(export::backup(&state.db(), &data_folder)) {
+        let folder = state.config.read().data_folder();
+        if let Some(path) = state.check(export::backup(&state.db(), &folder)) {
             state.notify(format!("Backup saved to {}", path.display()));
         }
     };
 
+    let tab = |view: View| if current == view { "tab active" } else { "tab" };
+
     rsx! {
-        nav { class: "sidebar",
-            div { class: "brand", "Game Tracker" }
+        header { class: "topbar",
+            span { class: "brand", "Game Tracker" }
+            nav { class: "tabs",
+                button { class: tab(View::Rankings), onclick: move |_| go(View::Rankings), "Rankings" }
+                button { class: tab(View::Lists), onclick: move |_| go(View::Lists), "Backlog & lists" }
+            }
+            div { class: "spacer" }
+            button { class: "search-button", onclick: move |_| state.modal.set(Some(Modal::Add)),
+                {icon_search()}
+                "Find or add a game"
+            }
+            button { class: "icon-text-button", title: "Back up now", onclick: backup,
+                {icon_download()}
+                "Back up"
+            }
             button {
-                class: "add-button",
-                onclick: move |_| {
-                    state.view.set(View::AddGame);
-                    state.selected.set(None);
-                },
-                "+ Add game"
-            }
-            div { class: "nav-group",
-                for status in Status::ALL {
-                    {nav_item(View::Status(status), status.label())}
-                }
-            }
-            div { class: "nav-group",
-                {nav_item(View::Ranking, "Rankings")}
-                {nav_item(View::Settings, "Settings")}
-            }
-            div { class: "sidebar-footer",
-                button { class: "backup-button", onclick: backup, "Back up now" }
+                class: if current == View::Settings { "icon-button active" } else { "icon-button" },
+                title: "Settings",
+                "aria-label": "Settings",
+                onclick: move |_| go(View::Settings),
+                {icon_gear()}
             }
         }
     }
@@ -187,11 +291,7 @@ fn ToastView() -> Element {
     let Some(toast) = (state.toast)() else {
         return rsx! {};
     };
-    let class = if toast.is_error {
-        "toast error"
-    } else {
-        "toast"
-    };
+    let class = if toast.is_error { "toast error" } else { "toast" };
     rsx! {
         div { class, onclick: move |_| state.toast.set(None),
             span { "{toast.text}" }
@@ -200,12 +300,40 @@ fn ToastView() -> Element {
     }
 }
 
+// ---- Icons (inline SVG, drawn with the text color) ----
+
+fn icon_search() -> Element {
+    rsx! {
+        svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+            circle { cx: "11", cy: "11", r: "7" }
+            path { d: "m20 20-3.5-3.5" }
+        }
+    }
+}
+
+fn icon_download() -> Element {
+    rsx! {
+        svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+            path { d: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3" }
+        }
+    }
+}
+
+fn icon_gear() -> Element {
+    rsx! {
+        svg { width: "18", height: "18", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+            circle { cx: "12", cy: "12", r: "3" }
+            path { d: "M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" }
+        }
+    }
+}
+
 // ---- Small display helpers shared by several views ----
 
-/// 7 -> "7/10" or "★★★½" depending on the chosen display.
+/// 7 -> "7" or "★★★½" depending on the chosen display.
 pub fn format_rating(rating: i64, display: RatingDisplay) -> String {
     match display {
-        RatingDisplay::OutOfTen => format!("{rating}/10"),
+        RatingDisplay::OutOfTen => format!("{rating}"),
         RatingDisplay::Stars => {
             let full = (rating / 2) as usize;
             let half = if rating % 2 == 1 { "½" } else { "" };
@@ -225,6 +353,30 @@ pub fn format_duration(seconds: i64) -> String {
     }
 }
 
+/// "2026-11-28" -> "Nov 28"; anything unparseable is shown as-is.
+pub fn format_date(date: &str) -> String {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(|d| d.format("%b %-d").to_string())
+        .unwrap_or_else(|_| date.to_string())
+}
+
+pub fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// Background tint for a score label: gold at the top, greys lower down.
+pub fn score_color(score: i64) -> &'static str {
+    match score {
+        10 => "#F2B54A",
+        9 => "#E7C56E",
+        8 => "#C9CDD8",
+        7 => "#AEB3C0",
+        6 => "#9298A8",
+        5 => "#7D8394",
+        _ => "#6E7485",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,12 +386,22 @@ mod tests {
         assert_eq!(format_rating(7, RatingDisplay::Stars), "★★★½");
         assert_eq!(format_rating(10, RatingDisplay::Stars), "★★★★★");
         assert_eq!(format_rating(1, RatingDisplay::Stars), "½");
-        assert_eq!(format_rating(7, RatingDisplay::OutOfTen), "7/10");
+        assert_eq!(format_rating(7, RatingDisplay::OutOfTen), "7");
     }
 
     #[test]
     fn durations_round_sensibly() {
         assert_eq!(format_duration(5400), "1.5h");
         assert_eq!(format_duration(3600 * 42 + 1000), "42h");
+    }
+
+    #[test]
+    fn can_run_prefers_native_platforms() {
+        let p = |id, name: &str| MyPlatform { igdb_id: id, name: name.into(), abbreviation: String::new(), used_to_own: false };
+        let mine = Platforms::new(vec![p(508, "Nintendo Switch 2"), p(130, "Nintendo Switch"), p(6, "PC (Microsoft Windows)")], platforms::builtin_id_for_name);
+        let ids = |list: Vec<&PlatformTag>| list.iter().map(|t| t.platform.igdb_id).collect::<Vec<_>>();
+        assert_eq!(ids(mine.can_run(&[130])), [130, 508]);
+        assert_eq!(ids(mine.can_run(&[6, 167])), [6]);
+        assert!(mine.can_run(&[167]).is_empty());
     }
 }

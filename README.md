@@ -3,17 +3,25 @@
 A local-first desktop app for tracking the games I own, play and rate.
 Built with [Dioxus](https://dioxuslabs.com) 0.7 (Rust) and SQLite. Everything is stored on this computer.
 
-## What it does (so far)
+## What it does
 
-- **Add games** by searching the IGDB catalog, or by hand.
-- **Statuses:** Playing (home screen), Backlog (owned), Wishlist, Paused, Finished, Dropped.
-- **Backlog priority:** drag rows, or use the arrow buttons.
-- **Per game:** rating 1–10, hours played with a run type (main / main + extras / completionist),
-  optional start and finish dates, thoughts, a 100% badge, and DLC linked to its base game.
-- **Rankings:** every rated game grouped by score; drag within a score to break ties.
-- **Rating display:** 1–10 or ½–5 stars (stored the same way either way).
+- **Home is the rankings wall.** A "Now playing" strip on top (Finished / Pause buttons), then one row
+  per score from 10 down to 1, then a "Finished, not rated" tray. Drag sideways within a row to break
+  ties, or onto another row to change the score. A platform filter sits above the wall.
+- **Finishing a game:** pick a score; the game starts last among that score's games and Up/Down moves it.
+  Hours + run type (main / main + extras / completionist), thoughts, dates and 100% are optional extras.
+  The app never asks you to log hours.
+- **Backlog & lists:** shelves for Backlog (owned, ranked), Wishlist, Paused and Dropped. Drag between
+  shelves to change status.
+- **Find or add a game** from the IGDB catalog or by hand. Results your platforms can play come first;
+  the rest are wishlist-only. "I own it on" only offers your platforms that can run the game.
+- **My platforms:** pick what you own (or used to own) on first launch or in Settings. Switch 2 also
+  plays Switch games, PS5 plays PS4, Xbox Series plays Xbox One.
+- **Detail drawer:** every field for one game, Up/Down within its score, DLC linked to a base game.
+- **Rating display:** 1–10 or ½–5 stars, in Settings (stored as 1–10 either way).
 - **Typical time to beat** from IGDB, when IGDB has data.
-- **Back up now** (sidebar) writes a dated copy of the database. Settings also exports CSV and JSON.
+- **Back up** (top bar) writes a dated copy of the database; it also backs up on close (can be turned off).
+  Settings can restore a backup (a safety copy is made first) and export CSV and JSON.
 
 ## Running it
 
@@ -30,7 +38,8 @@ For a release build: `cargo build --release`, then run `target/release/game-trac
 
 1. Sign in at <https://dev.twitch.tv/console/apps> (turn on two-factor auth if asked).
 2. Register an application: any name, OAuth redirect `http://localhost`, category "Application Integration", client type "Confidential".
-3. Copy the Client ID, generate a Client Secret, and paste both into **Settings → IGDB catalog**.
+3. Copy the Client ID, generate a Client Secret, and paste both into **Settings → Game catalog (IGDB)**, then press **Save and test connection**.
+   That also downloads IGDB's platform list so the platform picker can search every console.
 
 The credentials are saved only in the app's local config file, never in this repo:
 
@@ -57,15 +66,19 @@ Change the folder in Settings; the current database is copied to the new folder 
 | File | What it does |
 |------|--------------|
 | `src/main.rs` | Opens the window |
-| `src/config.rs` | Settings file (data folder, IGDB keys, rating display) |
+| `src/config.rs` | Settings file (data folder, IGDB keys, rating display, backup on close) |
 | `src/db.rs` | SQLite schema, migrations and queries |
-| `src/igdb.rs` | IGDB search and time-to-beat lookups |
+| `src/platforms.rs` | Built-in console list and "also plays" table (Switch 2 → Switch, ...) |
+| `src/igdb.rs` | IGDB search, platforms and time-to-beat lookups |
 | `src/export.rs` | Backups, CSV and JSON |
-| `src/ui/mod.rs` | App shell, sidebar, shared state |
-| `src/ui/library.rs` | Card grid for a status |
-| `src/ui/backlog.rs`, `ranking.rs`, `sortable.rs` | Reorderable lists |
-| `src/ui/add_game.rs` | Search and add |
-| `src/ui/game_detail.rs` | Edit panel for one game |
+| `src/ui/mod.rs` | App shell, top bar, shared state |
+| `src/ui/home.rs` | Now playing strip, rankings wall, unrated tray |
+| `src/ui/finish.rs` | Finish dialog (score, placement, optional extras) |
+| `src/ui/lists.rs` | Backlog & lists shelves |
+| `src/ui/detail.rs` | Detail drawer for one game |
+| `src/ui/add.rs` | Find or add a game |
+| `src/ui/picker.rs` | My platforms picker |
+| `src/ui/cover.rs` | Cover tile with badges, drag and drop |
 | `src/ui/settings.rs` | Settings screen |
 | `assets/main.css` | All styling |
 

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
+use crate::platforms::{join_ids, parse_ids};
+
 pub type DbResult<T> = Result<T, String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -109,8 +111,10 @@ pub struct Game {
     pub title: String,
     pub cover_url: Option<String>,
     pub release_year: Option<i32>,
-    /// Platforms the user owns or played it on, comma separated ("Steam, Switch").
-    pub platforms: String,
+    /// IGDB ids of the platforms the user has it on (one entry however many).
+    pub owned_on: Vec<i64>,
+    /// IGDB ids of every platform the catalog lists for it.
+    pub catalog_platforms: Vec<i64>,
     pub status: Status,
     /// Priority in the backlog: lower comes first.
     pub backlog_pos: Option<i64>,
@@ -143,7 +147,18 @@ pub struct NewGame {
     pub title: String,
     pub cover_url: Option<String>,
     pub release_year: Option<i32>,
-    pub platforms: String,
+    pub owned_on: Vec<i64>,
+    pub catalog_platforms: Vec<i64>,
+}
+
+/// A platform the user picked in "What do you play on?".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MyPlatform {
+    pub igdb_id: i64,
+    pub name: String,
+    pub abbreviation: String,
+    /// Kept on old games, no longer offered for new ones.
+    pub used_to_own: bool,
 }
 
 /// Columns that hold a manual sort order.
@@ -193,9 +208,25 @@ const MIGRATIONS: &[&str] = &[
         updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX games_status ON games(status);",
+    // v2: platforms. `owned_on` = platforms the user has it on, `catalog_platforms` =
+    // every platform IGDB lists for it. Both are comma-separated IGDB platform ids.
+    "ALTER TABLE games ADD COLUMN owned_on TEXT NOT NULL DEFAULT '';
+    ALTER TABLE games ADD COLUMN catalog_platforms TEXT NOT NULL DEFAULT '';
+    CREATE TABLE my_platforms (
+        igdb_id      INTEGER PRIMARY KEY,
+        name         TEXT NOT NULL,
+        abbreviation TEXT NOT NULL,
+        used_to_own  INTEGER NOT NULL DEFAULT 0,
+        position     INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE catalog_platform_cache (
+        igdb_id      INTEGER PRIMARY KEY,
+        name         TEXT NOT NULL,
+        abbreviation TEXT NOT NULL DEFAULT ''
+    );",
 ];
 
-const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, platforms, status,
+const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, owned_on, catalog_platforms, status,
     backlog_pos, rating, rank_in_score, hours, hours_category, thoughts, start_date, end_date,
     completed_100, is_dlc, parent_id, ttb_hastily, ttb_normally, ttb_completely,
     created_at, updated_at FROM games";
@@ -209,7 +240,8 @@ fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
         title: row.get("title")?,
         cover_url: row.get("cover_url")?,
         release_year: row.get("release_year")?,
-        platforms: row.get("platforms")?,
+        owned_on: parse_ids(&row.get::<_, String>("owned_on")?),
+        catalog_platforms: parse_ids(&row.get::<_, String>("catalog_platforms")?),
         status: Status::parse(&status).unwrap_or(Status::Backlog),
         backlog_pos: row.get("backlog_pos")?,
         rating: row.get("rating")?,
@@ -339,14 +371,16 @@ impl Db {
             _ => None,
         };
         conn.execute(
-            "INSERT INTO games (igdb_id, title, cover_url, release_year, platforms, status, backlog_pos)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO games (igdb_id, title, cover_url, release_year, owned_on, catalog_platforms,
+                                status, backlog_pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 game.igdb_id,
                 game.title.trim(),
                 game.cover_url,
                 game.release_year,
-                game.platforms,
+                join_ids(&game.owned_on),
+                join_ids(&game.catalog_platforms),
                 status.as_str(),
                 backlog_pos
             ],
@@ -386,7 +420,7 @@ impl Db {
 
         conn.execute(
             "UPDATE games SET
-                title = ?2, platforms = ?3, status = ?4, backlog_pos = ?5, rating = ?6,
+                title = ?2, owned_on = ?3, status = ?4, backlog_pos = ?5, rating = ?6,
                 rank_in_score = ?7, hours = ?8, hours_category = ?9, thoughts = ?10,
                 start_date = ?11, end_date = ?12, completed_100 = ?13, is_dlc = ?14,
                 parent_id = ?15, updated_at = datetime('now')
@@ -394,7 +428,7 @@ impl Db {
             params![
                 game.id,
                 game.title.trim(),
-                game.platforms.trim(),
+                join_ids(&game.owned_on),
                 game.status.as_str(),
                 backlog_pos,
                 game.rating,
@@ -448,6 +482,161 @@ impl Db {
         conn.execute("DELETE FROM games WHERE id = ?1", [id])
             .map_err(err)?;
         Ok(())
+    }
+
+    /// Finished games with no score yet: the tray under the wall.
+    pub fn unrated_finished(&self) -> DbResult<Vec<Game>> {
+        self.query(
+            &format!("{SELECT_GAME} WHERE status = 'finished' AND rating IS NULL ORDER BY updated_at DESC"),
+            [],
+        )
+    }
+
+    pub fn set_status(&self, id: i64, status: Status) -> DbResult<()> {
+        let mut game = self.get(id)?.ok_or("Game not found")?;
+        game.status = status;
+        self.update(&game)
+    }
+
+    /// Gives a game a score (or none) and puts it just before `before`
+    /// within that score, or at the end when `before` is None.
+    pub fn place_in_score(&self, id: i64, score: Option<i64>, before: Option<i64>) -> DbResult<()> {
+        let mut game = self.get(id)?.ok_or("Game not found")?;
+        if game.rating != score {
+            game.rating = score;
+            if game.status != Status::Finished && game.status != Status::Dropped && score.is_some() {
+                game.status = Status::Finished;
+            }
+            self.update(&game)?;
+        }
+        let Some(score) = score else { return Ok(()) };
+        let mut ids: Vec<i64> = self
+            .ranked()?
+            .into_iter()
+            .filter(|g| g.rating == Some(score) && g.id != id)
+            .map(|g| g.id)
+            .collect();
+        let index = before.and_then(|b| ids.iter().position(|x| *x == b)).unwrap_or(ids.len());
+        ids.insert(index, id);
+        self.reorder(SortColumn::RankInScore, &ids)
+    }
+
+    /// Moves a game one place up (-1) or down (+1) among games with its score.
+    pub fn nudge_rank(&self, id: i64, delta: i64) -> DbResult<()> {
+        let game = self.get(id)?.ok_or("Game not found")?;
+        let Some(score) = game.rating else { return Ok(()) };
+        let mut ids: Vec<i64> = self
+            .ranked()?
+            .into_iter()
+            .filter(|g| g.rating == Some(score))
+            .map(|g| g.id)
+            .collect();
+        let Some(from) = ids.iter().position(|x| *x == id) else { return Ok(()) };
+        let to = (from as i64 + delta).clamp(0, ids.len() as i64 - 1) as usize;
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        self.reorder(SortColumn::RankInScore, &ids)
+    }
+
+    /// Changes status by dropping a game on a shelf. In the backlog it lands
+    /// just before `before`, or at the end.
+    pub fn place_in_status(&self, id: i64, status: Status, before: Option<i64>) -> DbResult<()> {
+        let game = self.get(id)?.ok_or("Game not found")?;
+        if game.status != status {
+            self.set_status(id, status)?;
+        }
+        if status != Status::Backlog {
+            return Ok(());
+        }
+        let mut ids: Vec<i64> = self
+            .by_status(Status::Backlog)?
+            .into_iter()
+            .filter(|g| g.id != id)
+            .map(|g| g.id)
+            .collect();
+        let index = before.and_then(|b| ids.iter().position(|x| *x == b)).unwrap_or(ids.len());
+        ids.insert(index, id);
+        self.reorder(SortColumn::Backlog, &ids)
+    }
+
+    // ---- Platforms ----
+
+    pub fn my_platforms(&self) -> DbResult<Vec<MyPlatform>> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT igdb_id, name, abbreviation, used_to_own FROM my_platforms ORDER BY position")
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(MyPlatform {
+                    igdb_id: row.get(0)?,
+                    name: row.get(1)?,
+                    abbreviation: row.get(2)?,
+                    used_to_own: row.get(3)?,
+                })
+            })
+            .map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
+    /// Replaces the whole list, keeping the given order.
+    pub fn save_my_platforms(&self, platforms: &[MyPlatform]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        tx.execute("DELETE FROM my_platforms", []).map_err(err)?;
+        for (position, p) in platforms.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO my_platforms (igdb_id, name, abbreviation, used_to_own, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![p.igdb_id, p.name, p.abbreviation, p.used_to_own, position as i64],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    pub fn cached_catalog_platforms(&self) -> DbResult<Vec<(i64, String, String)>> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT igdb_id, name, abbreviation FROM catalog_platform_cache ORDER BY name COLLATE NOCASE")
+            .map_err(err)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
+    pub fn cache_catalog_platforms(&self, list: &[(i64, String, String)]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        tx.execute("DELETE FROM catalog_platform_cache", []).map_err(err)?;
+        for (id, name, abbreviation) in list {
+            tx.execute(
+                "INSERT OR REPLACE INTO catalog_platform_cache (igdb_id, name, abbreviation) VALUES (?1, ?2, ?3)",
+                params![id, name, abbreviation],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    /// Resolves a platform name to an id: the IGDB cache first, then the built-in list.
+    pub fn platform_id_for_name(&self, name: &str) -> Option<i64> {
+        let conn = self.connect().ok()?;
+        conn.query_row("SELECT igdb_id FROM catalog_platform_cache WHERE name = ?1", [name], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+            .or_else(|| crate::platforms::builtin_id_for_name(name))
+    }
+
+    /// Replaces the database file with a backup, after saving a safety copy.
+    pub fn restore_from(&self, backup: &Path, safety_copy: &Path) -> DbResult<()> {
+        Db::new(backup).all().map_err(|e| format!("That file isn't a Game Tracker backup: {e}"))?;
+        if self.path.exists() {
+            self.backup_to(safety_copy)?;
+            std::fs::remove_file(&self.path).map_err(|e| e.to_string())?;
+        }
+        Db::new(backup).backup_to(&self.path)?;
+        self.init()
     }
 
     /// Copies the whole database into a new file, safely even while in use.
@@ -536,6 +725,47 @@ mod tests {
         db.reorder(SortColumn::RankInScore, &[b, a]).unwrap();
         let ranked: Vec<_> = db.ranked().unwrap().into_iter().map(|g| g.title).collect();
         assert_eq!(ranked, ["B", "A"]);
+    }
+
+    #[test]
+    fn place_in_score_inserts_before_target() {
+        let db = temp_db();
+        let a = add(&db, "A", Status::Finished);
+        let b = add(&db, "B", Status::Finished);
+        let c = add(&db, "C", Status::Playing);
+        db.place_in_score(a, Some(8), None).unwrap();
+        db.place_in_score(b, Some(8), None).unwrap();
+        db.place_in_score(c, Some(8), Some(b)).unwrap();
+        let ranked: Vec<_> = db.ranked().unwrap().into_iter().map(|g| g.title).collect();
+        assert_eq!(ranked, ["A", "C", "B"]);
+        assert_eq!(db.get(c).unwrap().unwrap().status, Status::Finished);
+        db.nudge_rank(b, -1).unwrap();
+        let ranked: Vec<_> = db.ranked().unwrap().into_iter().map(|g| g.title).collect();
+        assert_eq!(ranked, ["A", "B", "C"]);
+        db.place_in_score(a, None, None).unwrap();
+        assert_eq!(db.unrated_finished().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn platforms_save_and_load() {
+        let db = temp_db();
+        let list = vec![MyPlatform { igdb_id: 130, name: "Nintendo Switch".into(), abbreviation: "NS".into(), used_to_own: false }];
+        db.save_my_platforms(&list).unwrap();
+        assert_eq!(db.my_platforms().unwrap(), list);
+        let game = NewGame { title: "X".into(), owned_on: vec![130, 6], ..Default::default() };
+        let id = db.insert(&game, Status::Backlog).unwrap();
+        assert_eq!(db.get(id).unwrap().unwrap().owned_on, [130, 6]);
+    }
+
+    #[test]
+    fn restore_replaces_database() {
+        let db = temp_db();
+        add(&db, "A", Status::Playing);
+        let backup = db.path().with_file_name("b.sqlite");
+        db.backup_to(&backup).unwrap();
+        add(&db, "B", Status::Playing);
+        db.restore_from(&backup, &db.path().with_file_name("safety.sqlite")).unwrap();
+        assert_eq!(db.all().unwrap().len(), 1);
     }
 
     #[test]

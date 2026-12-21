@@ -24,7 +24,8 @@ pub struct SearchResult {
     pub title: String,
     pub release_year: Option<i32>,
     pub cover_url: Option<String>,
-    pub platforms: Vec<String>,
+    /// IGDB platform ids, with names for display.
+    pub platforms: Vec<(i64, String)>,
 }
 
 /// IGDB's community time-to-beat estimates, in seconds.
@@ -129,6 +130,7 @@ pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>
     }
     #[derive(Deserialize)]
     struct Platform {
+        id: i64,
         abbreviation: Option<String>,
         name: Option<String>,
     }
@@ -164,7 +166,7 @@ pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>
             platforms: g
                 .platforms
                 .into_iter()
-                .filter_map(|p| p.abbreviation.or(p.name))
+                .map(|p| (p.id, p.abbreviation.or(p.name).unwrap_or_default()))
                 .collect(),
         })
         .collect())
@@ -174,6 +176,18 @@ pub async fn time_to_beat(creds: &Credentials, igdb_id: i64) -> Result<Option<Ti
     let query = format!("fields hastily, normally, completely; where game_id = {igdb_id};");
     let rows: Vec<TimeToBeat> = post(creds, "game_time_to_beats", query).await?;
     Ok(rows.into_iter().next())
+}
+
+/// Every platform IGDB knows: (id, name, abbreviation).
+pub async fn all_platforms(creds: &Credentials) -> Result<Vec<(i64, String, String)>, String> {
+    #[derive(Deserialize)]
+    struct Raw {
+        id: i64,
+        name: String,
+        abbreviation: Option<String>,
+    }
+    let rows: Vec<Raw> = post(creds, "platforms", "fields id, name, abbreviation; limit 500;".into()).await?;
+    Ok(rows.into_iter().map(|p| (p.id, p.name, p.abbreviation.unwrap_or_default())).collect())
 }
 
 /// IGDB serves covers from a CDN; t_cover_big is 264x374.

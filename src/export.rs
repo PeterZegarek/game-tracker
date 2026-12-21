@@ -38,7 +38,7 @@ pub fn export_json(db: &Db, data_folder: &Path) -> Result<PathBuf, String> {
 struct CsvRow<'a> {
     title: &'a str,
     status: &'a str,
-    platforms: &'a str,
+    owned_on: String,
     rating_1_to_10: Option<i64>,
     rank_within_rating: Option<i64>,
     hours: Option<f64>,
@@ -61,6 +61,14 @@ fn hours(seconds: Option<i64>) -> Option<f64> {
 
 pub fn export_csv(db: &Db, data_folder: &Path) -> Result<PathBuf, String> {
     let games: Vec<Game> = db.all()?;
+    let mine = db.my_platforms()?;
+    let platform_name = |id: i64| {
+        mine.iter()
+            .find(|p| p.igdb_id == id)
+            .map(|p| p.name.clone())
+            .or_else(|| crate::platforms::builtin_by_id(id).map(|b| b.name.to_string()))
+            .unwrap_or_else(|| format!("IGDB platform {id}"))
+    };
     let path = output_path(data_folder, "exports", "csv")?;
     let mut writer = csv::Writer::from_path(&path).map_err(|e| e.to_string())?;
     for g in &games {
@@ -68,7 +76,7 @@ pub fn export_csv(db: &Db, data_folder: &Path) -> Result<PathBuf, String> {
             .serialize(CsvRow {
                 title: &g.title,
                 status: g.status.as_str(),
-                platforms: &g.platforms,
+                owned_on: g.owned_on.iter().map(|id| platform_name(*id)).collect::<Vec<_>>().join(", "),
                 rating_1_to_10: g.rating,
                 rank_within_rating: g.rank_in_score.map(|r| r + 1),
                 hours: g.hours,

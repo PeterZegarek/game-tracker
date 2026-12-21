@@ -2,6 +2,7 @@ mod config;
 mod db;
 mod export;
 mod igdb;
+mod platforms;
 mod ui;
 
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
