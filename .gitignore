@@ -1,5 +1,12 @@
 /target
 /dist
+# Personal data must never be committed: databases, settings, backups, exports.
 *.sqlite
 *.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 config.json
+.env
+backups/
+exports/
+covers/

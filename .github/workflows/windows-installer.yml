@@ -46,6 +46,8 @@ jobs:
         with:
           name: GameTracker-windows-installer
           path: installer/*.exe
+          # The release keeps the installer; this copy is only for quick checks.
+          retention-days: 7
 
       - name: Read the version
         id: version
