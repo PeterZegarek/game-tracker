@@ -1,41 +1,43 @@
 # Game Tracker
 
-A personal desktop app for ranking the games I finish and keeping a backlog.
-Everything is stored on this computer. Built with [Dioxus](https://dioxuslabs.com) (Rust) and SQLite.
+A hobby project: a desktop app for ranking the games I finish and keeping a backlog,
+shown as boxes on lit shelves. **Windows only.** You're welcome to download and use it.
 
-## Install (Windows)
+## Searching for games needs your own free Twitch keys
 
-Download `GameTracker_x.y.z_x64-setup.exe` from the repo's **Releases** page and run it.
-It installs for your user only (no admin prompt) and adds a Start menu shortcut.
-Uninstall from Windows Settings › Apps.
+Game search, covers and typical play times come from IGDB, which uses Twitch accounts.
+Without keys you can still add games by hand.
 
-## Set up the game catalog (optional, free)
+1. Sign in at <https://dev.twitch.tv/console/apps> with a Twitch account (it's free).
+   Twitch only lets you register an app once two-factor sign-in is turned on for your
+   account, in Twitch › Settings › Security and Privacy.
+2. Choose **Register Your Application**. Any name works. For the OAuth Redirect URL enter
+   `https://localhost` (it's never used), pick any category, and choose **Confidential**.
+3. Open the app you made, copy its **Client ID**, then press **New Secret** and copy the secret.
+4. In Game Tracker, open **Settings › Game search (IGDB)**, paste both and press **Save and test**.
 
-Search, covers and typical time to beat come from IGDB.
+The keys stay in a settings file on your PC (`%APPDATA%\GameTracker\config\config.json`).
 
-1. At <https://dev.twitch.tv/console/apps>, register an app (redirect URL `https://localhost`, which is never used, client type Confidential).
-2. Paste its Client ID and a new Client Secret into **Settings › Game catalog**, then press **Save and test connection**.
+## Installing
 
-The keys are saved only in your local config file (`%APPDATA%\GameTracker\config\config.json`), never in this repo.
+Download `GameTracker_x.y.z_x64-setup.exe` from **Releases** and run it. It installs for
+your user only and replaces any older version, but never touches your games.
 
-## Your data
+Windows will warn that it doesn't recognize the app, because the installer isn't signed.
+Choose **More info**, then **Run anyway**. All the code is here if you'd like to check it first.
 
-Default folder: `Documents\GameTracker\` (change it in Settings).
+## Your games stay on your PC
 
-- `games.sqlite`: the database
-- `backups\`: dated copies from the **Back up** button
-- `exports\`: CSV and JSON exports, and rankings images (**Share image** on the Rankings page)
-- `covers\`: cover art saved for the rankings image
+Everything is saved in one file on your computer (`Documents\GameTracker\games.sqlite`
+unless you move it in Settings), with dated copies from the **Back up** button.
+Only game searches and covers go online.
+
+Game info and covers come from [IGDB](https://www.igdb.com).
 
 ## Development
 
 - Run from source: install Rust (<https://rustup.rs>), then `cargo run`.
   On Linux, first install `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev`.
 - Test: `cargo test`
-- Make a new installer: bump `version` in `Cargo.toml`, push, then run the **Windows installer**
-  GitHub Action (Actions tab › Run workflow). It publishes a release with the installer.
-  To build it locally instead, install the Dioxus CLI (`cargo install dioxus-cli --version 0.7.10`)
-  and run `dx bundle --windows --package-types nsis --release`.
-
-Code: `src/db.rs` (schema and queries), `src/igdb.rs` (catalog), `src/platforms.rs` (consoles),
-`src/export.rs` (backups, CSV, JSON), `src/ui/` (one file per screen), `assets/` (CSS and icons).
+- New installer: bump `version` in `Cargo.toml`, push, then run the **Windows installer**
+  GitHub Action. It publishes a release with the installer.
