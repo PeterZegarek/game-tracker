@@ -18,18 +18,29 @@ pub fn ShareImage() -> Element {
     let mut state = use_context::<AppState>();
     let mut rendered = use_signal(|| None::<std::rc::Rc<Rendered>>);
     let mut failed = use_signal(|| None::<String>);
+    // Starts from the app's Hours setting; changing it here only redraws the picture.
+    let mut hours_on = use_signal(|| !state.config.peek().hide_hours);
+    let mut covers = use_signal(|| None::<std::sync::Arc<std::collections::HashMap<i64, RgbaImage>>>);
 
-    // Build the image once when the dialog opens: covers first (cached on
-    // disk after the first time), then the drawing off the UI thread.
+    // Covers once when the dialog opens (cached on disk after the first time).
     use_hook(move || {
         let ranked = state.check(state.db().ranked()).unwrap_or_default();
-        let display = state.rating_display();
         let cache = crate::covers::cache_dir(&state.config.read().data_folder());
         spawn(async move {
-            let covers = share::load_covers(&ranked, &cache).await;
+            covers.set(Some(std::sync::Arc::new(share::load_covers(&ranked, &cache).await)));
+        });
+    });
+
+    // The drawing, off the UI thread, again whenever the Hours switch changes.
+    use_effect(move || {
+        let hours = hours_on();
+        let Some(loaded) = covers() else { return };
+        let ranked = state.check(state.db().ranked()).unwrap_or_default();
+        let display = state.rating_display();
+        spawn(async move {
             let date = chrono::Local::now().format("%b %-d, %Y").to_string();
             let result = tokio::task::spawn_blocking(move || {
-                let image = share::render(&ranked, &covers, display, &date);
+                let image = share::render(&ranked, &loaded, display, &date, hours);
                 let png = share::to_png(&image)?;
                 let preview = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
                 Ok::<_, String>(Rendered { image, png, preview })
@@ -79,28 +90,50 @@ pub fn ShareImage() -> Element {
     let ready = rendered().is_some();
 
     rsx! {
-        div { class: "backdrop", onclick: move |_| close(),
-            section { class: "dialog share", role: "dialog", "aria-label": "Share image", onclick: move |e| e.stop_propagation(),
-                div { class: "dialog-head",
-                    div { class: "grow",
-                        h1 { "Share your rankings" }
-                        span { class: "hint", "Every rated game, best first, with covers and 100% badges." }
-                    }
-                    button { class: "close", "aria-label": "Close", onclick: move |_| close(), "×" }
+        dialog {
+            class: "ov share-ov",
+            open: true,
+            "aria-label": "Share your rankings",
+            onkeydown: move |e| {
+                if e.key() == Key::Escape {
+                    close();
                 }
-                div { class: "share-preview",
+            },
+            div { class: "sheet share-sheet",
+                div { class: "share-card", role: "img", "aria-label": "Preview of the image: your rankings as a cabinet",
                     if let Some(r) = rendered() {
-                        img { src: "{r.preview}", alt: "Rankings image" }
+                        img { src: "{r.preview}", alt: "" }
                     } else if let Some(e) = failed() {
-                        span { class: "hint", "Couldn't make the image: {e}" }
+                        p { class: "soft", "Couldn't make the image: {e}" }
                     } else {
-                        span { class: "hint", "Making the image… (covers download the first time)" }
+                        p { class: "soft", "Making the image… covers download the first time." }
                     }
                 }
-                div { class: "dialog-actions",
-                    div { class: "spacer" }
-                    button { disabled: !ready, onclick: save, "Save as…" }
-                    button { class: "primary", disabled: !ready, onclick: copy, "Copy image" }
+                div { class: "share-side",
+                    h2 { "Show off the cabinet" }
+                    p { class: "soft", "Every rated game, best first, as one picture you can paste anywhere." }
+                    div { class: "row",
+                        button {
+                            class: "btn pri lg",
+                            disabled: !ready,
+                            onmounted: move |e| async move {
+                                let _ = e.set_focus(true).await;
+                            },
+                            onclick: copy,
+                            "Copy image"
+                        }
+                        button { class: "btn lg", disabled: !ready, onclick: save, "Save as" }
+                    }
+                    div { class: "row share-more",
+                        button {
+                            class: "btn",
+                            "aria-pressed": if hours_on() { "true" } else { "false" },
+                            onclick: move |_| hours_on.toggle(),
+                            span { class: if hours_on() { "track on" } else { "track" }, "aria-hidden": "true", span { class: "knob" } }
+                            "Hours"
+                        }
+                        button { class: "btn plain", onclick: move |_| close(), "Close" }
+                    }
                 }
             }
         }

@@ -1,5 +1,5 @@
-//! The shareable rankings image: every rated game grouped by score, in rank
-//! order, with cover art, "#N" ranks and 100% / DLC badges.
+//! The shareable rankings image: a small cabinet with one shelf per score
+//! that has games, best first, with cover art, spines and 100% seals.
 //!
 //! Drawn in Rust (not screenshotted from the page) so it looks the same
 //! everywhere and can go straight to the clipboard or a PNG file.
@@ -8,11 +8,12 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::Path;
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont, VariableFont};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 
 use crate::config::RatingDisplay;
+use crate::cover_color::NEUTRAL;
 use crate::db::Game;
 
 /// Everything is laid out in logical pixels and drawn at this scale, so the
@@ -20,37 +21,45 @@ use crate::db::Game;
 const SCALE: f32 = 2.0;
 
 const WIDTH: f32 = 1200.0;
-const PAD: f32 = 40.0;
-const ROW_PAD: f32 = 12.0;
-const ROW_GAP: f32 = 12.0;
-const LABEL_W: f32 = 92.0;
-const COVER_W: f32 = 112.0;
-const COVER_H: f32 = 158.0;
-const COVER_GAP: f32 = 10.0;
-/// Title line under each cover that has art.
-const CAPTION_H: f32 = 22.0;
-const CELL_H: f32 = COVER_H + CAPTION_H;
+const PAD: f32 = 50.0;
+/// Title line above the cabinet.
+const HEADER_H: f32 = 82.0;
+const FOOTER_H: f32 = 62.0;
+const CASE_R: f32 = 54.0;
+/// Inside the case: room above the first row of each shelf, and at the sides.
+const SHELF_TOP: f32 = 31.0;
+const SIDE: f32 = 39.0;
+const BOX_GAP: f32 = 14.0;
+/// Upper rows of a full shelf stand on a thin strip, then the next row starts.
+const STRIP_H: f32 = 12.0;
+const ROW_GAP: f32 = 22.0;
+const EDGE_H: f32 = 46.0;
+const EMPTY_H: f32 = 120.0;
+/// Cover width for its height, as in the app's share preview.
+const COVER_RATIO: f32 = 0.71;
+const SEAL: f32 = 35.0;
 
-const BG: [u8; 3] = [0x12, 0x13, 0x18];
-const PANEL: [u8; 3] = [0x1B, 0x1E, 0x27];
-const TILE: [u8; 3] = [0x3E, 0x45, 0x60];
-const WHITE: [u8; 3] = [0xF2, 0xF3, 0xF6];
-const MUTED: [u8; 3] = [0x9A, 0x9F, 0xAE];
-const INK: [u8; 3] = [0x12, 0x13, 0x18];
-const GOLD: [u8; 3] = [0xF2, 0xB5, 0x4A];
-const CHIP: [u8; 3] = [0x0E, 0x0F, 0x13];
-const LIGHT: [u8; 3] = [0xE4, 0xE6, 0xEC];
+const BG: [u8; 3] = [0x0F, 0x0E, 0x11];
+const CASE_TOP: [u8; 3] = [0x23, 0x21, 0x28];
+const CASE_MID: [u8; 3] = [0x1A, 0x18, 0x1E];
+const CASE_BOTTOM: [u8; 3] = [0x16, 0x14, 0x19];
+const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
+const MUTED: [u8; 3] = [0xB4, 0xB1, 0xBC];
+const BLACK: [u8; 3] = [0, 0, 0];
 
-struct Fonts {
+/// One weight of Rubik, with DejaVu for characters Rubik lacks.
+struct Face {
     main: FontRef<'static>,
-    /// For characters Inter lacks, such as ★.
     fallback: FontRef<'static>,
 }
 
-impl Fonts {
-    fn load() -> Fonts {
-        Fonts {
-            main: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-Bold.otf")).expect("bundled font"),
+impl Face {
+    fn new(weight: f32) -> Face {
+        let mut main = FontRef::try_from_slice(include_bytes!("../assets/fonts/Rubik.ttf")).expect("bundled font");
+        // Rubik is a variable font that otherwise draws at its lightest weight.
+        main.set_variation(b"wght", weight);
+        Face {
+            main,
             fallback: FontRef::try_from_slice(include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf"))
                 .expect("bundled font"),
         }
@@ -61,8 +70,39 @@ impl Fonts {
     }
 }
 
-/// Loads each game's cover from the cache, downloading any that are missing.
-/// Games whose cover can't be fetched are drawn as a title tile instead.
+struct Fonts {
+    heavy: Face,
+    bold: Face,
+    soft: Face,
+}
+
+impl Fonts {
+    fn load() -> Fonts {
+        Fonts { heavy: Face::new(900.0), bold: Face::new(800.0), soft: Face::new(500.0) }
+    }
+}
+
+/// Box height on a shelf: the best two scores get bigger boxes.
+fn box_height(score: i64) -> f32 {
+    match score {
+        10 => 194.0,
+        9 => 159.0,
+        _ => 124.0,
+    }
+}
+
+fn cover_w(height: f32) -> f32 {
+    (height * COVER_RATIO).round()
+}
+
+/// Spine beside each cover: thicker for longer games when hours are on.
+fn spine_w(hours: Option<f64>) -> f32 {
+    hours.map_or(8.0, |h| (8.0 + h.min(120.0) as f32 * 0.25).round())
+}
+
+/// Loads each game's cover from the cache, downloading any that are missing,
+/// cut to the box shape at the largest size the image uses. Games whose cover
+/// can't be fetched are drawn as a plain box with their title.
 pub async fn load_covers(games: &[Game], cache: &Path) -> HashMap<i64, RgbaImage> {
     let jobs = games.iter().filter_map(|g| {
         let url = g.cover_url.clone()?;
@@ -73,7 +113,8 @@ pub async fn load_covers(games: &[Game], cache: &Path) -> HashMap<i64, RgbaImage
         })
     });
     let loaded = futures_util::future::join_all(jobs).await;
-    let (w, h) = (px(COVER_W), px(COVER_H));
+    let h = box_height(10);
+    let (w, h) = (px(cover_w(h)), px(h));
     loaded
         .into_iter()
         .flatten()
@@ -81,126 +122,206 @@ pub async fn load_covers(games: &[Game], cache: &Path) -> HashMap<i64, RgbaImage
         .collect()
 }
 
-/// Draws the rankings. `ranked` must be best first (as `Db::ranked` returns).
-pub fn render(ranked: &[Game], covers: &HashMap<i64, RgbaImage>, display: RatingDisplay, date: &str) -> RgbaImage {
-    let fonts = Fonts::load();
-    let per_line = ((WIDTH - 2.0 * PAD - LABEL_W - 3.0 * ROW_PAD + COVER_GAP) / (COVER_W + COVER_GAP)).floor() as usize;
+struct Shelf<'a> {
+    score: i64,
+    height: f32,
+    /// Games per row, best first.
+    rows: Vec<Vec<(&'a Game, f32)>>,
+}
 
-    // Scores that have games, with each game's overall rank.
-    let numbered: Vec<(usize, &Game)> = ranked.iter().enumerate().map(|(i, g)| (i + 1, g)).collect();
-    let rows: Vec<(i64, Vec<(usize, &Game)>)> = (1..=10)
+impl Shelf<'_> {
+    fn total_height(&self) -> f32 {
+        let n = self.rows.len().max(1) as f32;
+        SHELF_TOP + n * self.height + (n - 1.0) * (STRIP_H + ROW_GAP) + EDGE_H
+    }
+}
+
+/// Splits each used score into rows of boxes that fit the case.
+fn layout(ranked: &[Game], hours_on: bool) -> Vec<Shelf<'_>> {
+    let room = WIDTH - 2.0 * PAD - 2.0 * SIDE;
+    (1..=10)
         .rev()
         .filter_map(|score| {
-            let games: Vec<_> = numbered.iter().filter(|(_, g)| g.rating == Some(score)).copied().collect();
-            (!games.is_empty()).then_some((score, games))
+            let height = box_height(score);
+            let mut rows: Vec<Vec<(&Game, f32)>> = Vec::new();
+            let mut used = f32::INFINITY;
+            for game in ranked.iter().filter(|g| g.rating == Some(score)) {
+                let spine = spine_w(if hours_on { game.hours } else { None });
+                let w = spine + cover_w(height);
+                if used + w > room {
+                    rows.push(Vec::new());
+                    used = 0.0;
+                }
+                rows.last_mut().expect("row").push((game, spine));
+                used += w + BOX_GAP;
+            }
+            (!rows.is_empty()).then_some(Shelf { score, height, rows })
         })
-        .collect();
+        .collect()
+}
 
-    let header_h = 104.0;
-    let row_heights: Vec<f32> = rows
-        .iter()
-        .map(|(_, games)| {
-            let lines = games.len().div_ceil(per_line).max(1) as f32;
-            2.0 * ROW_PAD + lines * CELL_H + (lines - 1.0) * COVER_GAP
-        })
-        .collect();
-    let footer_h = 44.0;
-    let empty_h = if rows.is_empty() { 80.0 } else { 0.0 };
-    let height = PAD + header_h + row_heights.iter().sum::<f32>() + ROW_GAP * rows.len() as f32 + empty_h + footer_h;
+fn image_height(shelves: &[Shelf]) -> f32 {
+    let case: f32 = if shelves.is_empty() { EMPTY_H } else { shelves.iter().map(Shelf::total_height).sum() };
+    PAD + HEADER_H + case + FOOTER_H
+}
 
+/// Draws the rankings. `ranked` must be best first (as `Db::ranked` returns).
+/// `hours_on` makes spines thicker for longer games.
+pub fn render(
+    ranked: &[Game],
+    covers: &HashMap<i64, RgbaImage>,
+    display: RatingDisplay,
+    date: &str,
+    hours_on: bool,
+) -> RgbaImage {
+    let fonts = Fonts::load();
+    let shelves = layout(ranked, hours_on);
+    let height = image_height(&shelves);
     let mut img = RgbaImage::from_pixel(px(WIDTH), px(height), Rgba([BG[0], BG[1], BG[2], 255]));
 
     // Header
-    text(&mut img, &fonts, "My game rankings", PAD, PAD + 36.0, 36.0, WHITE);
-    let count = if ranked.len() == 1 { "1 game".to_string() } else { format!("{} games", ranked.len()) };
-    text(&mut img, &fonts, &format!("{count} · {date}"), PAD, PAD + 68.0, 17.0, MUTED);
+    text(&mut img, &fonts.heavy, "My rankings", PAD + 12.0, PAD + 42.0, 50.0, WHITE);
+    let rated = shelves.iter().flat_map(|s| s.rows.iter()).map(Vec::len).sum::<usize>();
+    let count = if rated == 1 { "1 game".to_string() } else { format!("{rated} games") };
+    let sub = format!("{count}, {date}");
+    let w = measure(&fonts.soft, &sub, 27.0);
+    text(&mut img, &fonts.soft, &sub, WIDTH - PAD - 12.0 - w, PAD + 42.0, 27.0, MUTED);
 
-    let mut y = PAD + header_h;
-    if rows.is_empty() {
-        text(&mut img, &fonts, "No rated games yet.", PAD, y + 30.0, 18.0, MUTED);
+    // The case: a rounded panel, lighter at the top.
+    let (cx, cy, cw) = (PAD, PAD + HEADER_H, WIDTH - 2.0 * PAD);
+    let ch = height - cy - FOOTER_H;
+    let case = Some((cx, cy, cw, ch, CASE_R));
+    for i in 0..ch.ceil() as usize {
+        let t = i as f32 / ch;
+        let color = if t < 0.4 { mix(CASE_TOP, CASE_MID, t / 0.4) } else { mix(CASE_MID, CASE_BOTTOM, (t - 0.4) / 0.6) };
+        fill_rect(&mut img, cx, cy + i as f32, cw, 1.0, color, 1.0, case);
     }
-    for ((score, games), row_h) in rows.iter().zip(&row_heights) {
-        rounded_rect(&mut img, PAD, y, WIDTH - 2.0 * PAD, *row_h, 14.0, PANEL, 1.0);
 
-        // Score block
-        let (lx, ly) = (PAD + ROW_PAD, y + ROW_PAD);
-        let label_h = CELL_H.min(row_h - 2.0 * ROW_PAD);
-        rounded_rect(&mut img, lx, ly, LABEL_W, label_h, 10.0, hex(crate::ui::score_color(*score)), 1.0);
-        let size = if display == RatingDisplay::Stars { 18.0 } else { 46.0 };
+    if shelves.is_empty() {
+        text(&mut img, &fonts.soft, "No rated games yet.", cx + SIDE, cy + EMPTY_H / 2.0 + 10.0, 27.0, MUTED);
+    }
+
+    let mut y = cy;
+    for shelf in &shelves {
+        let h = shelf.total_height();
+        let color = hex(shelf.rows[0][0].0.cover_color.as_deref().unwrap_or(NEUTRAL));
+        // Glow from the left, in the color of the shelf's best game.
+        let fade = cw * 0.75;
+        for i in 0..fade.ceil() as usize {
+            let a = 0.25 * (1.0 - i as f32 / fade);
+            fill_rect(&mut img, cx + i as f32, y, 1.0, h, color, a, case);
+        }
+
+        let mut top = y + SHELF_TOP;
+        let last = shelf.rows.len() - 1;
+        for (r, row) in shelf.rows.iter().enumerate() {
+            let mut x = cx + SIDE;
+            for (game, spine) in row {
+                game_box(&mut img, &fonts, game, covers.get(&game.id), x, top, *spine, shelf.height, case);
+                x += spine + cover_w(shelf.height) + BOX_GAP;
+            }
+            if r < last {
+                // Thin glass strip under an upper row.
+                let sy = top + shelf.height;
+                fill_rect(&mut img, cx, sy, cw, STRIP_H, WHITE, 0.08, case);
+                fill_rect(&mut img, cx, sy, cw, 2.0, WHITE, 0.5, case);
+                top = sy + STRIP_H + ROW_GAP;
+            } else {
+                top += shelf.height;
+            }
+        }
+
+        // The shelf edge with the score.
+        fill_rect(&mut img, cx, top, cw, EDGE_H, color, 0.2, case);
+        fill_rect(&mut img, cx, top, cw, 2.0, WHITE, 0.565, case);
+        let mid = top + EDGE_H / 2.0;
         if display == RatingDisplay::Stars {
-            stars(&mut img, *score, lx + LABEL_W / 2.0, ly + label_h / 2.0 + size * 0.36 - 7.0, 15.0, INK);
+            let size = 24.0;
+            let full = (shelf.score / 2) as f32;
+            let half = if shelf.score % 2 == 1 { size / 2.0 } else { -2.0 };
+            let width = full * (size + 2.0) + half;
+            stars(&mut img, shelf.score, cx + SIDE + width / 2.0, mid, size, WHITE);
         } else {
-            let label = score.to_string();
-            let w = measure(&fonts, &label, size);
-            text(&mut img, &fonts, &label, lx + (LABEL_W - w) / 2.0, ly + label_h / 2.0 + size * 0.36, size, INK);
+            text(&mut img, &fonts.bold, &shelf.score.to_string(), cx + SIDE, mid + 11.0, 31.0, WHITE);
         }
-        let n = if games.len() == 1 { "1 game".to_string() } else { format!("{} games", games.len()) };
-        let w = measure(&fonts, &n, 13.0);
-        text(&mut img, &fonts, &n, lx + (LABEL_W - w) / 2.0, ly + label_h / 2.0 + size * 0.36 + 22.0, 13.0, INK);
-
-        // Covers, wrapping onto more lines when a score has many games.
-        for (i, (rank, game)) in games.iter().enumerate() {
-            let col = (i % per_line) as f32;
-            let line = (i / per_line) as f32;
-            let cx = lx + LABEL_W + 2.0 * ROW_PAD + col * (COVER_W + COVER_GAP);
-            let cy = ly + line * (CELL_H + COVER_GAP);
-            cover_tile(&mut img, &fonts, game, *rank, covers.get(&game.id), cx, cy);
-        }
-        y += row_h + ROW_GAP;
+        y += h;
     }
 
-    text(&mut img, &fonts, "Made with Game Tracker", PAD, height - 18.0, 13.0, MUTED);
+    text(&mut img, &fonts.soft, "Made with Game Tracker", PAD + 12.0, height - 22.0, 20.0, MUTED);
     img
 }
 
-fn cover_tile(img: &mut RgbaImage, fonts: &Fonts, game: &Game, rank: usize, cover: Option<&RgbaImage>, x: f32, y: f32) {
+/// One box facing out: a spine in the game's color, then the cover.
+#[allow(clippy::too_many_arguments)] // plain drawing call: game, position, sizes, clip
+fn game_box(
+    img: &mut RgbaImage,
+    fonts: &Fonts,
+    game: &Game,
+    cover: Option<&RgbaImage>,
+    x: f32,
+    y: f32,
+    spine: f32,
+    height: f32,
+    case: Option<(f32, f32, f32, f32, f32)>,
+) {
+    let color = hex(game.cover_color.as_deref().unwrap_or(NEUTRAL));
+    // Spine: darker at its left edge, lighter where it meets the cover.
+    for i in 0..(spine * SCALE).ceil() as usize {
+        let t = i as f32 / (spine * SCALE);
+        let shade = mix(mix(color, BLACK, 0.4 * (1.0 - t)), WHITE, 0.2 * t);
+        fill_rect(img, x + i as f32 / SCALE, y, 1.0 / SCALE, height, shade, 1.0, case);
+    }
+    let (ax, w) = (x + spine, cover_w(height));
     match cover {
         Some(art) => {
-            paste_rounded(img, art, x, y, 7.0);
-            let title = wrap(fonts, &game.title, 12.0, COVER_W, 1).pop().unwrap_or_default();
-            text(img, fonts, &title, x, y + COVER_H + 16.0, 12.0, MUTED);
+            let art = if art.height() == px(height) {
+                art.clone()
+            } else {
+                image::imageops::resize(art, px(w), px(height), FilterType::Triangle)
+            };
+            paste_rounded(img, &art, ax, y, 4.0);
         }
         None => {
-            rounded_rect(img, x, y, COVER_W, COVER_H, 7.0, TILE, 1.0);
-            // Title at the bottom, wrapped to the tile width.
-            let lines = wrap(fonts, &game.title, 13.0, COVER_W - 14.0, 4);
-            let mut ty = y + COVER_H - 9.0 - (lines.len() as f32 - 1.0) * 16.0;
+            let (bg, ink) = crate::cover_color::spine(&format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]));
+            let ink = if ink == "#ffffff" { WHITE } else { BLACK };
+            rounded_rect(img, ax, y, w, height, 4.0, hex(&bg), 1.0);
+            let size = if height > 150.0 { 17.0 } else { 14.0 };
+            let lines = wrap(&fonts.bold, &game.title, size, w - 14.0, 5);
+            let mut ty = y + 10.0 + size;
             for line in lines {
-                text(img, fonts, &line, x + 7.0, ty, 13.0, WHITE);
-                ty += 16.0;
+                text(img, &fonts.bold, &line, ax + 7.0, ty, size, ink);
+                ty += size * 1.2;
             }
         }
     }
-    // A soft shade at the top keeps the chips readable on bright covers.
-    if cover.is_some() {
-        for i in 0..28 {
-            let alpha = 0.45 * (1.0 - i as f32 / 28.0);
-            fill_rect(img, x, y + i as f32, COVER_W, 1.0, CHIP, alpha, Some((x, y, COVER_W, COVER_H, 7.0)));
+    if game.completed_100 {
+        seal(img, ax + w + 10.0 - SEAL, y - 12.0, SEAL);
+    }
+}
+
+/// The round gold 100% seal: a conic gradient of light and deep golds.
+fn seal(img: &mut RgbaImage, x: f32, y: f32, d: f32) {
+    const STOPS: [[u8; 3]; 5] =
+        [[0xFF, 0xE9, 0xA3], [0xF0, 0xAC, 0x2E], [0xFF, 0xF3, 0xC4], [0xE7, 0x9C, 0x1C], [0xFF, 0xE9, 0xA3]];
+    let (cx, cy, r) = ((x + d / 2.0) * SCALE, (y + d / 2.0) * SCALE, d / 2.0 * SCALE);
+    for dy in (y * SCALE).floor() as i64..((y + d) * SCALE).ceil() as i64 {
+        for dx in (x * SCALE).floor() as i64..((x + d) * SCALE).ceil() as i64 {
+            let (fx, fy) = (dx as f32 + 0.5 - cx, dy as f32 + 0.5 - cy);
+            let cov = (r - (fx * fx + fy * fy).sqrt() + 0.5).clamp(0.0, 1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            // Angle clockwise from the top, starting 20 degrees round, as in CSS.
+            let turn = (fx.atan2(-fy).to_degrees() - 20.0).rem_euclid(360.0) / 90.0;
+            let i = (turn.floor() as usize).min(3);
+            blend(img, dx, dy, mix(STOPS[i], STOPS[i + 1], turn - i as f32), cov);
         }
     }
-
-    chip(img, fonts, &format!("#{rank}"), x + 5.0, y + 5.0, CHIP, WHITE);
-    let mut right = x + COVER_W - 5.0;
-    if game.completed_100 {
-        right = chip_right(img, fonts, "100%", right, y + 5.0, GOLD, INK) - 4.0;
-    }
-    if game.is_dlc {
-        chip_right(img, fonts, "DLC", right, y + 5.0, LIGHT, INK);
-    }
 }
 
-fn chip(img: &mut RgbaImage, fonts: &Fonts, label: &str, x: f32, y: f32, bg: [u8; 3], fg: [u8; 3]) -> f32 {
-    let w = measure(fonts, label, 12.0) + 10.0;
-    rounded_rect(img, x, y, w, 18.0, 4.0, bg, 1.0);
-    text(img, fonts, label, x + 5.0, y + 13.5, 12.0, fg);
-    x + w
-}
-
-/// A chip whose right edge sits at `right`. Returns its left edge.
-fn chip_right(img: &mut RgbaImage, fonts: &Fonts, label: &str, right: f32, y: f32, bg: [u8; 3], fg: [u8; 3]) -> f32 {
-    let x = right - (measure(fonts, label, 12.0) + 10.0);
-    chip(img, fonts, label, x, y, bg, fg);
-    x
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
 }
 
 /// PNG bytes for saving or previewing.
@@ -344,7 +465,7 @@ fn inside(pts: &[(f32, f32)], x: f32, y: f32) -> bool {
 }
 
 /// Draws one line of text with its baseline at `baseline`. Returns its width.
-fn text(img: &mut RgbaImage, fonts: &Fonts, s: &str, x: f32, baseline: f32, size: f32, color: [u8; 3]) -> f32 {
+fn text(img: &mut RgbaImage, fonts: &Face, s: &str, x: f32, baseline: f32, size: f32, color: [u8; 3]) -> f32 {
     let scale = PxScale::from(size * SCALE);
     let mut caret = x * SCALE;
     for c in s.chars() {
@@ -363,7 +484,7 @@ fn text(img: &mut RgbaImage, fonts: &Fonts, s: &str, x: f32, baseline: f32, size
     caret / SCALE - x
 }
 
-fn measure(fonts: &Fonts, s: &str, size: f32) -> f32 {
+fn measure(fonts: &Face, s: &str, size: f32) -> f32 {
     let scale = PxScale::from(size);
     s.chars()
         .map(|c| {
@@ -374,7 +495,7 @@ fn measure(fonts: &Fonts, s: &str, size: f32) -> f32 {
 }
 
 /// Splits text into lines that fit `width`, at most `max_lines` (the last gets "…").
-fn wrap(fonts: &Fonts, s: &str, size: f32, width: f32, max_lines: usize) -> Vec<String> {
+fn wrap(fonts: &Face, s: &str, size: f32, width: f32, max_lines: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
     for word in s.split_whitespace() {
@@ -435,20 +556,40 @@ mod tests {
     }
 
     #[test]
-    fn renders_rows_only_for_used_scores() {
+    fn renders_shelves_only_for_used_scores() {
         let games = vec![game(1, "Hollow Knight", 10, true), game(2, "Celeste", 10, false), game(3, "Elden Ring", 9, false)];
-        let img = render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "Dec 22, 2026");
+        let img = render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "Dec 22, 2026", true);
         assert_eq!(img.width(), px(WIDTH));
-        // Header + two rows + footer.
-        let expected = PAD + 104.0 + 2.0 * (2.0 * ROW_PAD + CELL_H) + 2.0 * ROW_GAP + 44.0;
-        assert_eq!(img.height(), px(expected));
+        // Header, a 10 shelf and a 9 shelf with one row each, footer.
+        let shelves = 2.0 * (SHELF_TOP + EDGE_H) + box_height(10) + box_height(9);
+        assert_eq!(img.height(), px(PAD + HEADER_H + shelves + FOOTER_H));
         assert!(to_png(&img).unwrap().starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn a_full_score_wraps_onto_another_row() {
+        let games: Vec<Game> = (0..30).map(|i| game(i, "Game", 7, false)).collect();
+        let shelves = layout(&games, false);
+        assert_eq!(shelves.len(), 1);
+        assert!(shelves[0].rows.len() >= 2);
+        let room = WIDTH - 2.0 * PAD - 2.0 * SIDE;
+        for row in &shelves[0].rows {
+            let used: f32 = row.iter().map(|(_, s)| s + cover_w(124.0) + BOX_GAP).sum::<f32>() - BOX_GAP;
+            assert!(used <= room);
+        }
+    }
+
+    #[test]
+    fn hours_make_spines_thicker() {
+        let mut long = game(1, "Persona", 8, false);
+        long.hours = Some(100.0);
+        assert!(layout(std::slice::from_ref(&long), true)[0].rows[0][0].1 > layout(&[long], false)[0].rows[0][0].1);
     }
 
     #[test]
     fn long_titles_wrap_and_truncate() {
         let fonts = Fonts::load();
-        let lines = wrap(&fonts, "The Legend of Zelda Tears of the Kingdom Collector's Deluxe Edition", 13.0, 98.0, 4);
+        let lines = wrap(&fonts.bold, "The Legend of Zelda Tears of the Kingdom Collector's Deluxe Edition", 13.0, 98.0, 4);
         assert_eq!(lines.len(), 4);
         assert!(lines[3].ends_with('…'));
     }

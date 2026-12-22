@@ -205,3 +205,13 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
   .big { transform: rotateY(30deg); }
   .k:hover, .k:focus-visible, .sd:hover, .sd:focus-visible, .k:active, .up .k, .k.up { transform: none; }
 }
+
+/* Share image */
+.share-ov { background: #0f0e11; }
+.share-sheet { display: flex; flex-wrap: wrap; gap: 34px 60px; align-items: center; justify-content: center; }
+.share-card { flex: 0 1 620px; min-height: 300px; display: flex; align-items: center; justify-content: center; background: #0f0e11; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 1.5px #ffffff38, 0 30px 70px #000; }
+.share-card img { display: block; width: 100%; height: auto; }
+.share-side { flex: 0 1 330px; }
+.share-side h2 { font-size: 38px; line-height: 1.08; margin: 0; }
+.share-side p { font-size: 17px; line-height: 1.5; margin: 14px 0 26px; }
+.share-more { margin-top: 14px; }
