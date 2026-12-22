@@ -31,8 +31,8 @@ Default folder: `Documents\GameTracker\` (change it in Settings).
 - Run from source: install Rust (<https://rustup.rs>), then `cargo run`.
   On Linux, first install `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev`.
 - Test: `cargo test`
-- Make a new installer: bump `version` in `Cargo.toml`, then push a tag such as `v0.3.0`.
-  The **Windows installer** GitHub Action builds it and attaches it to a release.
+- Make a new installer: bump `version` in `Cargo.toml`, push, then run the **Windows installer**
+  GitHub Action (Actions tab › Run workflow). It publishes a release with the installer.
   To build it locally instead, install the Dioxus CLI (`cargo install dioxus-cli --version 0.7.10`)
   and run `dx bundle --windows --package-types nsis --release`.
 
