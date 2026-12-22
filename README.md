@@ -13,7 +13,7 @@ Uninstall from Windows Settings › Apps.
 
 Search, covers and typical time to beat come from IGDB.
 
-1. At <https://dev.twitch.tv/console/apps>, register an app (redirect URL `http://localhost`, client type Confidential).
+1. At <https://dev.twitch.tv/console/apps>, register an app (redirect URL `https://localhost`, which is never used, client type Confidential).
 2. Paste its Client ID and a new Client Secret into **Settings › Game catalog**, then press **Save and test connection**.
 
 The keys are saved only in your local config file (`%APPDATA%\GameTracker\config\config.json`), never in this repo.

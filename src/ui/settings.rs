@@ -181,7 +181,7 @@ pub fn SettingsView() -> Element {
                 h2 { "Game catalog (IGDB)" }
                 p { class: "hint",
                     "Used for search, covers, platforms and typical time to beat. Free: register an app at dev.twitch.tv/console/apps "
-                    "(redirect URL http://localhost, client type Confidential), then paste its Client ID and a new Client Secret. "
+                    "(redirect URL https://localhost, which is never used; client type Confidential), then paste its Client ID and a new Client Secret. "
                     "They're stored only in this computer's app settings."
                 }
                 div { class: "two-col",
