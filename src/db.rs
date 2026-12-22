@@ -351,16 +351,6 @@ impl Db {
         )
     }
 
-    /// IGDB ids already in the library, to mark search results.
-    pub fn igdb_ids(&self) -> DbResult<Vec<i64>> {
-        let conn = self.connect()?;
-        let mut stmt = conn
-            .prepare("SELECT igdb_id FROM games WHERE igdb_id IS NOT NULL")
-            .map_err(err)?;
-        let ids = stmt.query_map([], |row| row.get(0)).map_err(err)?;
-        ids.collect::<Result<_, _>>().map_err(err)
-    }
-
     fn query(&self, sql: &str, params: impl rusqlite::Params) -> DbResult<Vec<Game>> {
         let conn = self.connect()?;
         let mut stmt = conn.prepare(sql).map_err(err)?;

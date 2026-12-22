@@ -3,7 +3,6 @@
 
 mod add;
 mod cabinet;
-mod cover;
 mod detail;
 mod finish;
 mod home;
@@ -452,17 +451,6 @@ fn StarShape(size: u32, half: bool) -> Element {
 /// Five-pointed star in a 24x24 box (outer radius 11.5, inner 4.6).
 pub const STAR_PATH: &str = "M12 0.5 L14.7 8.3 L22.9 8.4 L16.4 13.4 L18.8 21.3 L12 16.6 L5.2 21.3 L7.6 13.4 L1.1 8.4 L9.3 8.3 Z";
 
-/// Seconds -> "12h" (rounded to the nearest half hour below 10h).
-pub fn format_duration(seconds: i64) -> String {
-    let hours = seconds as f64 / 3600.0;
-    if hours < 10.0 {
-        let rounded = (hours * 2.0).round() / 2.0;
-        format!("{rounded}h")
-    } else {
-        format!("{}h", hours.round() as i64)
-    }
-}
-
 /// "2026-11-28" -> "Nov 28"; anything unparseable is shown as-is.
 pub fn format_date(date: &str) -> String {
     chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
@@ -472,19 +460,6 @@ pub fn format_date(date: &str) -> String {
 
 pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
-}
-
-/// Background tint for a score label: gold at the top, greys lower down.
-pub fn score_color(score: i64) -> &'static str {
-    match score {
-        10 => "#F2B54A",
-        9 => "#E7C56E",
-        8 => "#C9CDD8",
-        7 => "#AEB3C0",
-        6 => "#9298A8",
-        5 => "#7D8394",
-        _ => "#6E7485",
-    }
 }
 
 #[cfg(test)]
@@ -497,12 +472,6 @@ mod tests {
         assert_eq!(format_rating(10, RatingDisplay::Stars), "5 stars");
         assert_eq!(format_rating(2, RatingDisplay::Stars), "1 star");
         assert_eq!(format_rating(7, RatingDisplay::OutOfTen), "7");
-    }
-
-    #[test]
-    fn durations_round_sensibly() {
-        assert_eq!(format_duration(5400), "1.5h");
-        assert_eq!(format_duration(3600 * 42 + 1000), "42h");
     }
 
     #[test]
