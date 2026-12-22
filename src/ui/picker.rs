@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 
 use super::AppState;
 use crate::db::MyPlatform;
-use crate::platforms::COMMON;
+use crate::platforms::{COMMON, everyday_name};
 
 #[component]
 pub fn PlatformPicker() -> Element {
@@ -65,16 +65,25 @@ pub fn PlatformPicker() -> Element {
     let count = chosen().len();
 
     rsx! {
-        div { class: "backdrop",
-            section { class: "dialog picker", role: "dialog", "aria-label": "Choose your platforms",
-                div {
-                    h1 { "What do you play on?" }
-                    p { class: "hint", "Pick what you own. Search and adding only offer these. Change it any time in Settings." }
+        div {
+            class: "ov",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Choose your platforms",
+            style: "background: #0f0e11",
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    finish(false);
                 }
-                div { class: "tile-grid",
-                    for tile in tiles {
+            },
+            div { class: "sheet",
+                h2 { class: "pick-title", "What do you play on?" }
+                p { class: "soft", style: "font-size: 17px; margin-top: 10px", "Pick what you own. You can change it any time in Settings." }
+                div { class: "tiles",
+                    for (n, tile) in tiles.into_iter().enumerate() {
                         PlatformTile {
                             key: "{tile.igdb_id}",
+                            first: n == 0,
                             on: chosen().iter().any(|c| c.igdb_id == tile.igdb_id),
                             note: COMMON.iter().find(|b| b.name == tile.name).map(|b| b.note).unwrap_or(""),
                             on_toggle: toggle,
@@ -82,63 +91,64 @@ pub fn PlatformPicker() -> Element {
                         }
                     }
                 }
-                div { class: "field",
+                label { class: "f", style: "max-width: 480px", "Something else"
                     input {
-                        "aria-label": "Find another platform",
-                        placeholder: if catalog.is_empty() { "Other platforms load once your IGDB keys are tested in Settings" } else { "Add another platform, e.g. Wii or PlayStation 3" },
+                        placeholder: if catalog.is_empty() { "Test your IGDB keys in Settings to search all platforms" } else { "Wii, PlayStation 3, Game Boy" },
                         disabled: catalog.is_empty(),
                         value: "{search}",
                         oninput: move |e| search.set(e.value()),
                     }
-                    if !matches.is_empty() {
-                        div { class: "inline",
-                            for (id, name, abbreviation) in matches {
-                                button {
-                                    key: "{id}",
-                                    class: "chip dashed",
-                                    onclick: move |_| {
-                                        toggle(MyPlatform {
-                                            igdb_id: id,
-                                            name: name.clone(),
-                                            abbreviation: if abbreviation.is_empty() { name.clone() } else { abbreviation.clone() },
-                                            used_to_own: false,
-                                        });
-                                        search.set(String::new());
-                                    },
-                                    "+ {name}"
-                                }
+                }
+                if !matches.is_empty() {
+                    div { class: "row other-results",
+                        for (id, name, abbreviation) in matches {
+                            button {
+                                key: "{id}",
+                                class: "btn dash",
+                                onclick: move |_| {
+                                    toggle(MyPlatform {
+                                        igdb_id: id,
+                                        name: name.clone(),
+                                        abbreviation: if abbreviation.is_empty() { name.clone() } else { abbreviation.clone() },
+                                        used_to_own: false,
+                                    });
+                                    search.set(String::new());
+                                },
+                                "Add {name}"
                             }
                         }
                     }
                 }
                 if count > 0 {
-                    section { class: "selection",
-                        h2 { "Your selection" }
+                    section { style: "margin-top: 34px; display: flex; flex-direction: column; gap: 10px",
+                        h3 { "Do you still own them?" }
+                        p { class: "soft", style: "margin-bottom: 8px", "A platform you used to own stays on your old games but isn't offered for new ones." }
                         for (i, p) in chosen().into_iter().enumerate() {
-                            div { key: "{p.igdb_id}", class: "selection-row",
-                                span { class: "chip-platform", style: "background: {crate::platforms::tag_color(i, &p)}", "{p.abbreviation}" }
-                                span { class: "strong grow", "{p.name}" }
-                                select {
-                                    "aria-label": "Do you still own {p.name}?",
-                                    onchange: move |e| {
-                                        let used = e.value() == "used";
-                                        if let Some(c) = chosen.write().get_mut(i) {
-                                            c.used_to_own = used;
-                                        }
-                                    },
-                                    option { value: "own", selected: !p.used_to_own, "Own it" }
-                                    option { value: "used", selected: p.used_to_own, "Used to own" }
+                            div { key: "{p.igdb_id}", class: "own-row",
+                                span { "{everyday_name(&p)}" }
+                                div { class: "row", role: "group", "aria-label": "Do you still own {everyday_name(&p)}?",
+                                    button {
+                                        class: if !p.used_to_own { "btn on" } else { "btn" },
+                                        "aria-pressed": if !p.used_to_own { "true" } else { "false" },
+                                        onclick: move |_| if let Some(c) = chosen.write().get_mut(i) { c.used_to_own = false; },
+                                        "Own it"
+                                    }
+                                    button {
+                                        class: if p.used_to_own { "btn on" } else { "btn" },
+                                        "aria-pressed": if p.used_to_own { "true" } else { "false" },
+                                        onclick: move |_| if let Some(c) = chosen.write().get_mut(i) { c.used_to_own = true; },
+                                        "Used to own"
+                                    }
                                 }
                             }
                         }
-                        span { class: "hint", "“Used to own” keeps a platform on your old games but stops offering it for new ones." }
                     }
                 }
-                div { class: "dialog-actions end",
-                    button { class: "link", onclick: move |_| finish(false), "Skip for now" }
-                    button { class: "primary", onclick: move |_| finish(true),
+                div { class: "row", style: "margin-top: 34px",
+                    button { class: "btn pri lg", onclick: move |_| finish(true),
                         if count == 1 { "Save 1 platform" } else { "Save {count} platforms" }
                     }
+                    button { class: "btn plain lg", onclick: move |_| finish(false), "Skip for now" }
                 }
             }
         }
@@ -146,17 +156,21 @@ pub fn PlatformPicker() -> Element {
 }
 
 #[component]
-fn PlatformTile(platform: MyPlatform, on: bool, note: &'static str, on_toggle: EventHandler<MyPlatform>) -> Element {
+fn PlatformTile(platform: MyPlatform, on: bool, first: bool, note: &'static str, on_toggle: EventHandler<MyPlatform>) -> Element {
+    let name = everyday_name(&platform);
+    let note = if note == name { "" } else { note };
     rsx! {
         button {
             class: if on { "tile on" } else { "tile" },
             "aria-pressed": if on { "true" } else { "false" },
+            onmounted: move |e| async move {
+                if first {
+                    let _ = e.set_focus(true).await;
+                }
+            },
             onclick: move |_| on_toggle.call(platform.clone()),
-            span { class: "tile-top",
-                span { class: "strong", "{platform.name}" }
-                span { class: "tile-check", if on { "✓" } }
-            }
-            span { class: "hint", "{note}" }
+            b { "{name}" }
+            span { "{note}" }
         }
     }
 }

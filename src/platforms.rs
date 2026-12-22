@@ -19,7 +19,7 @@ pub struct Builtin {
 /// Shown first in the picker. Ids are IGDB platform ids.
 pub const COMMON: &[Builtin] = &[
     Builtin { igdb_id: 6, name: "PC (Microsoft Windows)", abbreviation: "PC", note: "Steam and other PC stores" },
-    Builtin { igdb_id: 508, name: "Nintendo Switch 2", abbreviation: "NS2", note: "Also plays most Switch 1 games" },
+    Builtin { igdb_id: 508, name: "Nintendo Switch 2", abbreviation: "NS2", note: "Also plays most Switch games" },
     Builtin { igdb_id: 130, name: "Nintendo Switch", abbreviation: "NS", note: "Original, Lite and OLED" },
     Builtin { igdb_id: 167, name: "PlayStation 5", abbreviation: "PS5", note: "Plays most PS4 games" },
     Builtin { igdb_id: 48, name: "PlayStation 4", abbreviation: "PS4", note: "" },
@@ -82,6 +82,14 @@ pub fn everyday_name(platform: &MyPlatform) -> String {
         508 => "Switch 2",
         130 => "Switch",
         39 => "iPhone and iPad",
+        167 => "PlayStation 5",
+        48 => "PlayStation 4",
+        169 => "Xbox Series X|S",
+        49 => "Xbox One",
+        14 => "Mac",
+        34 => "Android",
+        41 => "Wii U",
+        37 => "Nintendo 3DS",
         _ => "",
     };
     if !name.is_empty() {

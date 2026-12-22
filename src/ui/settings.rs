@@ -2,8 +2,9 @@
 
 use dioxus::prelude::*;
 
-use super::cover::PlatformChip;
+use super::cabinet::{color_of, count_text, score_label, total_hours_text};
 use super::{AppState, Modal};
+use crate::platforms::everyday_name;
 use crate::config::{Config, DB_FILE_NAME, RatingDisplay};
 use crate::db::Db;
 use crate::{export, igdb};
@@ -52,6 +53,7 @@ pub fn SettingsView() -> Element {
                     old_folder.display()
                 ));
                 state.refresh();
+                state.fill_colors();
                 return;
             }
 
@@ -72,6 +74,7 @@ pub fn SettingsView() -> Element {
             }
             state.notify(message);
             state.refresh();
+            state.fill_colors();
         });
     };
 
@@ -100,6 +103,7 @@ pub fn SettingsView() -> Element {
             if state.check(state.db().restore_from(file.path(), &safety)).is_some() {
                 state.notify(format!("Restored. Your previous data was saved as {}", safety.display()));
                 state.refresh();
+                state.fill_colors();
             }
         });
     };
@@ -123,102 +127,134 @@ pub fn SettingsView() -> Element {
         });
     };
 
+    // A live sample of a shelf edge, with your own 7s.
+    let sevens: Vec<&crate::db::Game> = all.iter().filter(|g| g.rating == Some(7)).collect();
+    let sample_hours: f64 = sevens.iter().filter_map(|g| g.hours).sum();
+    let mut sample_info = count_text(sevens.len());
+    if sample_hours > 0.0 && !config.hide_hours {
+        sample_info = format!("{sample_info}, {}", total_hours_text(sample_hours));
+    }
+    let sample_color = sevens.first().map(|g| color_of(g)).unwrap_or_else(|| crate::cover_color::NEUTRAL.to_string());
+    let stars = config.rating_display == RatingDisplay::Stars;
+    let last = match last_backup {
+        Some(when) => format!("Last backup: {when}. Each one is a dated copy."),
+        None => "No backups yet. Each one is a dated copy.".to_string(),
+    };
+    let mut show_help = use_signal(|| false);
+    let names: Vec<String> = platforms
+        .list
+        .iter()
+        .map(|t| {
+            let name = everyday_name(&t.platform);
+            if t.platform.used_to_own { format!("{name}, used to own") } else { name }
+        })
+        .collect();
+
     rsx! {
-        section { class: "page-header", h1 { "Settings" } }
-        div { class: "settings-grid",
-            section { class: "card",
-                h2 { "Your data" }
-                p { class: "hint", "Everything lives in one file on this computer. Only catalog searches go online." }
-                div { class: "inline",
-                    code { class: "grow", "{config.db_path().display()}" }
-                    button { onclick: choose_folder, "Change…" }
-                }
-                p { class: "hint", "{all.len()} games · {rated} rated" }
-            }
-            section { class: "card",
-                h2 { "Backups" }
-                p { class: "hint",
-                    match last_backup {
-                        Some(when) => format!("Last backup: {when}. Each one is a dated copy in the backups folder."),
-                        None => "No backups yet. Each one is a dated copy in the backups folder.".to_string(),
+        div { class: "settings",
+            h1 { class: "settings-title", "Settings" }
+            div { class: "cab settings-cab",
+                section { class: "set",
+                    div {
+                        h3 { "Ratings" }
+                        p { class: "soft set-note", "Saved as 1 to 10 either way. Stars show half the score." }
                     }
-                }
-                div { class: "inline",
-                    button { class: "primary", onclick: move |_| run(export::backup, "Backup"), "Back up now" }
-                    button { onclick: move |_| open_folder(&state.config.read().backups_folder()), "Open backups folder" }
-                    button { onclick: restore, "Restore a backup…" }
-                }
-            }
-            section { class: "card",
-                h2 { "Export" }
-                p { class: "hint", "A spreadsheet-friendly CSV, or JSON with every field." }
-                div { class: "inline",
-                    button { onclick: move |_| run(export::export_csv, "CSV export"), "Export CSV" }
-                    button { onclick: move |_| run(export::export_json, "JSON export"), "Export JSON" }
-                }
-            }
-            section { class: "card",
-                h2 { "Ratings" }
-                p { class: "hint", "Stored as 1–10 either way. Stars show half the score: 7 is 3½ stars." }
-                div { class: "inline", role: "group", "aria-label": "Rating display",
-                    button {
-                        class: if config.rating_display == RatingDisplay::OutOfTen { "primary" } else { "" },
-                        onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::OutOfTen),
-                        "1–10"
-                    }
-                    button {
-                        class: if config.rating_display == RatingDisplay::Stars { "primary" } else { "" },
-                        onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::Stars),
-                        "★★★½ stars"
-                    }
-                }
-            }
-            section { class: "card wide",
-                div { class: "inline spread",
-                    h2 { "My platforms" }
-                    button { class: "link", onclick: move |_| state.modal.set(Some(Modal::Platforms)), "Edit platforms" }
-                }
-                p { class: "hint", "Search and adding only offer these. Switch 2, PS5 and Xbox Series also count their older console's games." }
-                div { class: "inline",
-                    if platforms.list.is_empty() {
-                        span { class: "hint", "None picked yet." }
-                    }
-                    for tag in platforms.list.clone() {
-                        span { key: "{tag.platform.igdb_id}", class: if tag.platform.used_to_own { "platform-pill retired" } else { "platform-pill" },
-                            PlatformChip { label: tag.platform.abbreviation.clone(), color: tag.color }
-                            "{tag.platform.name}"
-                            if tag.platform.used_to_own {
-                                span { class: "hint", " · used to own" }
+                    div {
+                        div { class: "row", role: "group", "aria-label": "Show ratings as",
+                            button {
+                                class: if !stars { "btn on" } else { "btn" },
+                                "aria-pressed": if !stars { "true" } else { "false" },
+                                onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::OutOfTen),
+                                "1 to 10"
                             }
+                            button {
+                                class: if stars { "btn on" } else { "btn" },
+                                "aria-pressed": if stars { "true" } else { "false" },
+                                onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::Stars),
+                                "Stars"
+                            }
+                        }
+                        div {
+                            class: "slab sample-edge",
+                            style: "background: linear-gradient({sample_color}38, {sample_color}14), #ffffff17; --lip: #ffffff80",
+                            b { style: if stars { "font-size: 32px; min-width: 132px" } else { "font-size: 32px" }, {score_label(7, config.rating_display)} }
+                            span { "{sample_info}" }
                         }
                     }
                 }
-            }
-            section { class: "card wide",
-                h2 { "Game catalog (IGDB)" }
-                p { class: "hint",
-                    "Used for search, covers, platforms and typical time to beat. Free: register an app at dev.twitch.tv/console/apps "
-                    "(redirect URL https://localhost, which is never used; client type Confidential), then paste its Client ID and a new Client Secret. "
-                    "They're stored only in this computer's app settings."
-                }
-                div { class: "two-col",
-                    label { class: "field",
-                        span { "Client ID" }
-                        input { value: "{client_id}", oninput: move |e| client_id.set(e.value()) }
+                section { class: "set",
+                    div {
+                        h3 { "My platforms" }
+                        p { class: "soft set-note", "Search and adding only offer these. Switch 2 also counts Switch games." }
                     }
-                    label { class: "field",
-                        span { "Client secret" }
-                        input { r#type: "password", value: "{client_secret}", oninput: move |e| client_secret.set(e.value()) }
+                    div { class: "row",
+                        if names.is_empty() {
+                            span { class: "soft", "None picked yet" }
+                        }
+                        for name in names {
+                            strong { style: "font-size: 17px; margin-right: 14px", "{name}" }
+                        }
+                        button { class: "btn plain", onclick: move |_| state.modal.set(Some(Modal::Platforms)), "Change platforms" }
                     }
                 }
-                div { class: "inline",
-                    button { disabled: testing(), onclick: test_connection,
-                        if testing() { "Testing…" } else { "Save and test connection" }
+                section { class: "set",
+                    div {
+                        h3 { "Backups" }
+                        p { class: "soft set-note", "{last}" }
                     }
-                    match connection() {
-                        Some(Ok(count)) => rsx! { span { class: "ok", "Connected · {count} platforms loaded" } },
-                        Some(Err(message)) => rsx! { span { class: "error-text", "{message}" } },
-                        None => rsx! {},
+                    div { class: "row",
+                        button { class: "btn pri", onclick: move |_| run(export::backup, "Backup"), "Back up now" }
+                        button { class: "btn", onclick: move |_| open_folder(&state.config.read().backups_folder()), "Open backups folder" }
+                        button { class: "btn", onclick: restore, "Restore a backup" }
+                    }
+                }
+                section { class: "set",
+                    div {
+                        h3 { "Your data" }
+                        p { class: "soft set-note", "Everything is one file on this computer. Only game searches go online." }
+                    }
+                    div {
+                        code { class: "path", "{config.db_path().display()}" }
+                        p { class: "soft", style: "margin-bottom: 12px", "{all.len()} games, {rated} rated" }
+                        div { class: "row",
+                            button { class: "btn", onclick: choose_folder, "Move to another folder" }
+                            button { class: "btn", onclick: move |_| run(export::export_csv, "CSV export"), "Export CSV" }
+                            button { class: "btn", onclick: move |_| run(export::export_json, "JSON export"), "Export JSON" }
+                        }
+                    }
+                }
+                section { class: "set",
+                    div {
+                        h3 { "Game search (IGDB)" }
+                        p { class: "soft set-note", "Finds games, covers and typical play times. The keys stay on this computer." }
+                    }
+                    div {
+                        div { class: "keys",
+                            label { class: "f", "Client ID"
+                                input { value: "{client_id}", oninput: move |e| client_id.set(e.value()) }
+                            }
+                            label { class: "f", "Client secret"
+                                input { r#type: "password", value: "{client_secret}", oninput: move |e| client_secret.set(e.value()) }
+                            }
+                        }
+                        div { class: "row", style: "margin-top: 14px",
+                            button { class: "btn", disabled: testing(), onclick: test_connection,
+                                if testing() { "Testing…" } else { "Save and test" }
+                            }
+                            button { class: "btn plain", "aria-expanded": "{show_help()}", onclick: move |_| show_help.toggle(), "How to get keys" }
+                            match connection() {
+                                Some(Ok(count)) => rsx! { span { role: "status", class: "good", "Connected, {count} platforms loaded" } },
+                                Some(Err(message)) => rsx! { span { role: "status", class: "bad-text", "{message}" } },
+                                None => rsx! {},
+                            }
+                        }
+                        if show_help() {
+                            ol { class: "soft help",
+                                li { "Sign in at dev.twitch.tv/console/apps and register an application (it's free)." }
+                                li { "Use the redirect URL https://localhost, which is never used, and the client type Confidential." }
+                                li { "Copy its Client ID, make a new Client Secret, and paste both here." }
+                            }
+                        }
                     }
                 }
             }
