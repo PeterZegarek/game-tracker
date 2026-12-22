@@ -9,6 +9,7 @@ mod home;
 mod lists;
 mod picker;
 mod settings;
+mod share;
 
 use dioxus::desktop::tao::event::{Event, WindowEvent};
 use dioxus::desktop::use_wry_event_handler;
@@ -35,6 +36,7 @@ pub enum Modal {
     Add,
     Finish(i64),
     Platforms,
+    Share,
 }
 
 /// State shared by the whole app. Signals are cheap handles, so this is `Copy`.
@@ -232,6 +234,7 @@ pub fn App() -> Element {
                 Some(Modal::Add) => rsx! { add::AddGame {} },
                 Some(Modal::Finish(id)) => rsx! { finish::FinishGame { key: "{id}", id } },
                 Some(Modal::Platforms) => rsx! { picker::PlatformPicker {} },
+                Some(Modal::Share) => rsx! { share::ShareImage {} },
                 None => rsx! {},
             }
             ToastView {}

@@ -24,7 +24,8 @@ Default folder: `Documents\GameTracker\` (change it in Settings).
 
 - `games.sqlite`: the database
 - `backups\`: dated copies from **Back up** and from closing the app
-- `exports\`: CSV and JSON exports
+- `exports\`: CSV and JSON exports, and rankings images (**Share image** on the Rankings page)
+- `covers\`: cover art saved for the rankings image
 
 ## Development
 

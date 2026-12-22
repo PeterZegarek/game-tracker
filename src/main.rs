@@ -6,6 +6,7 @@ mod db;
 mod export;
 mod igdb;
 mod platforms;
+mod share;
 mod ui;
 
 use dioxus::desktop::tao::window::Icon;

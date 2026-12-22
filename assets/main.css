@@ -191,3 +191,9 @@ code { background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); max-width: 70vw; display: flex; gap: 12px; padding: 10px 16px; background: var(--panel-2); border: 1px solid var(--gold); border-radius: 10px; cursor: pointer; box-shadow: 0 6px 24px #0008; z-index: 20; }
 .toast.error { border-color: var(--danger); }
 .toast-close { color: var(--muted); }
+
+/* Share image */
+.dialog.share { width: min(980px, calc(100vw - 80px)); }
+.share-preview { background: #0E0F13; border: 1px solid var(--line-2); border-radius: 10px; min-height: 220px; max-height: 58vh; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 12px; }
+.share-preview img { width: 100%; height: auto; border-radius: 6px; }
+.share-preview .hint { align-self: center; }

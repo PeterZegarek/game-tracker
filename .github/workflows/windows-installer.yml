@@ -16,7 +16,12 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch from this repo (it uses SHA-256 git
+      # objects), so clone it directly. git picks up the object format itself.
+      - name: Check out
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
 
       - uses: Swatinem/rust-cache@v2
 
@@ -53,5 +58,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || steps.version.outputs.tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ github.ref_name }}
           files: installer/*.exe

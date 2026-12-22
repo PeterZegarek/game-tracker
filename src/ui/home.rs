@@ -39,6 +39,9 @@ pub fn HomeView() -> Element {
             h1 { "Rankings" }
             span { class: "hint", "{rated_count} rated · drag sideways to break ties, onto another row to change the score" }
             div { class: "spacer" }
+            if rated_count > 0 {
+                button { class: "small", onclick: move |_| { let mut state = state; state.modal.set(Some(Modal::Share)) }, "Share image" }
+            }
             if platforms.list.len() > 1 {
                 div { class: "filter-chips", role: "group", "aria-label": "Platform filter",
                     button { class: if filter().is_none() { "chip on" } else { "chip" }, onclick: move |_| filter.set(None), "All" }
