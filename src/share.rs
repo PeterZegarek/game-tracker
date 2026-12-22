@@ -146,10 +146,14 @@ pub fn render(ranked: &[Game], covers: &HashMap<i64, RgbaImage>, display: Rating
         let (lx, ly) = (PAD + ROW_PAD, y + ROW_PAD);
         let label_h = CELL_H.min(row_h - 2.0 * ROW_PAD);
         rounded_rect(&mut img, lx, ly, LABEL_W, label_h, 10.0, hex(crate::ui::score_color(*score)), 1.0);
-        let label = crate::ui::format_rating(*score, display);
         let size = if display == RatingDisplay::Stars { 18.0 } else { 46.0 };
-        let w = measure(&fonts, &label, size);
-        text(&mut img, &fonts, &label, lx + (LABEL_W - w) / 2.0, ly + label_h / 2.0 + size * 0.36, size, INK);
+        if display == RatingDisplay::Stars {
+            stars(&mut img, *score, lx + LABEL_W / 2.0, ly + label_h / 2.0 + size * 0.36 - 7.0, 15.0, INK);
+        } else {
+            let label = score.to_string();
+            let w = measure(&fonts, &label, size);
+            text(&mut img, &fonts, &label, lx + (LABEL_W - w) / 2.0, ly + label_h / 2.0 + size * 0.36, size, INK);
+        }
         let n = if games.len() == 1 { "1 game".to_string() } else { format!("{} games", games.len()) };
         let w = measure(&fonts, &n, 13.0);
         text(&mut img, &fonts, &n, lx + (LABEL_W - w) / 2.0, ly + label_h / 2.0 + size * 0.36 + 22.0, 13.0, INK);
@@ -300,6 +304,63 @@ fn paste_rounded(img: &mut RgbaImage, art: &RgbaImage, x: f32, y: f32, r: f32) {
         let cov = rounded_coverage(dx as f32 + 0.5, dy as f32 + 0.5, shape);
         blend(img, dx, dy, [p.0[0], p.0[1], p.0[2]], cov * p.0[3] as f32 / 255.0);
     }
+}
+
+/// Draws a score as stars centered on (cx, cy): a half point is the left
+/// half of a star, matching the app.
+fn stars(img: &mut RgbaImage, score: i64, cx: f32, cy: f32, size: f32, color: [u8; 3]) {
+    let (full, half) = ((score / 2) as usize, score % 2 == 1);
+    let gap = 2.0;
+    let width = full as f32 * (size + gap) + if half { size / 2.0 } else { -gap };
+    let mut x = cx - width / 2.0;
+    for _ in 0..full {
+        star(img, x, cy - size / 2.0, size, false, color);
+        x += size + gap;
+    }
+    if half {
+        star(img, x, cy - size / 2.0, size, true, color);
+    }
+}
+
+/// The same five-pointed star as the app's STAR_PATH, filled with 4x4
+/// supersampling for smooth edges. `half` keeps only its left half.
+fn star(img: &mut RgbaImage, x: f32, y: f32, size: f32, half: bool, color: [u8; 3]) {
+    let pts: Vec<(f32, f32)> = (0..10)
+        .map(|i| {
+            let r = if i % 2 == 0 { 11.5 } else { 4.6 };
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+            ((x + (12.0 + r * a.cos()) * size / 24.0) * SCALE, (y + (12.0 + r * a.sin()) * size / 24.0) * SCALE)
+        })
+        .collect();
+    let right = if half { (x + size / 2.0) * SCALE } else { (x + size) * SCALE };
+    for dy in (y * SCALE).floor() as i64..((y + size) * SCALE).ceil() as i64 {
+        for dx in (x * SCALE).floor() as i64..right.ceil() as i64 {
+            let mut hits = 0;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let (px_, py) = (dx as f32 + (sx as f32 + 0.5) / 4.0, dy as f32 + (sy as f32 + 0.5) / 4.0);
+                    if px_ <= right && inside(&pts, px_, py) {
+                        hits += 1;
+                    }
+                }
+            }
+            blend(img, dx, dy, color, hits as f32 / 16.0);
+        }
+    }
+}
+
+/// Even-odd point-in-polygon test.
+fn inside(pts: &[(f32, f32)], x: f32, y: f32) -> bool {
+    let mut result = false;
+    let mut j = pts.len() - 1;
+    for i in 0..pts.len() {
+        let ((xi, yi), (xj, yj)) = (pts[i], pts[j]);
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            result = !result;
+        }
+        j = i;
+    }
+    result
 }
 
 /// Draws one line of text with its baseline at `baseline`. Returns its width.

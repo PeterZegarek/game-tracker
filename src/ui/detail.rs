@@ -125,7 +125,7 @@ pub fn GameDetail(id: i64) -> Element {
                     }
                     if let Some((score, overall, within, count)) = position {
                         div { class: "inline",
-                            span { class: "score-pill", style: "background: {score_color(score)}", "{format_rating(score, display)}" }
+                            span { class: "score-pill", style: "background: {score_color(score)}", super::Rating { rating: score, display, star: 15 } }
                             span { class: "small-text", "#{overall} overall · {within} of {count}" }
                         }
                         if count > 1 {

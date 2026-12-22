@@ -322,17 +322,58 @@ fn icon_gear() -> Element {
 
 // ---- Small display helpers shared by several views ----
 
-/// 7 -> "7" or "★★★½" depending on the chosen display.
+/// Plain-text rating for places that can only hold text (dropdowns,
+/// button captions): 7 -> "7" or "3.5 stars".
 pub fn format_rating(rating: i64, display: RatingDisplay) -> String {
     match display {
         RatingDisplay::OutOfTen => format!("{rating}"),
         RatingDisplay::Stars => {
-            let full = (rating / 2) as usize;
-            let half = if rating % 2 == 1 { "½" } else { "" };
-            format!("{}{half}", "★".repeat(full))
+            let stars = rating as f64 / 2.0;
+            if stars == 1.0 { "1 star".to_string() } else { format!("{stars} stars") }
         }
     }
 }
+
+/// A rating as drawn on screen: the number, or star shapes where a half
+/// point is a real half star. `star` is each star's size in pixels.
+#[component]
+pub fn Rating(rating: i64, display: RatingDisplay, star: Option<u32>) -> Element {
+    if display == RatingDisplay::OutOfTen {
+        return rsx! { "{rating}" };
+    }
+    let size = star.unwrap_or(14);
+    let full = (rating / 2) as usize;
+    let half = rating % 2 == 1;
+    let label = format_rating(rating, display);
+    rsx! {
+        span { class: "stars", role: "img", "aria-label": "{label}", title: "{label}",
+            for i in 0..full {
+                StarShape { key: "{i}", size, half: false }
+            }
+            if half {
+                StarShape { size, half: true }
+            }
+        }
+    }
+}
+
+#[component]
+fn StarShape(size: u32, half: bool) -> Element {
+    rsx! {
+        svg {
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 24 24",
+            // A half star is the left half of a star, not a smaller one.
+            style: if half { "clip-path: inset(0 50% 0 0); margin-right: -{size / 2}px" } else { "" },
+            "aria-hidden": "true",
+            path { fill: "currentColor", d: "{STAR_PATH}" }
+        }
+    }
+}
+
+/// Five-pointed star in a 24x24 box (outer radius 11.5, inner 4.6).
+pub const STAR_PATH: &str = "M12 0.5 L14.7 8.3 L22.9 8.4 L16.4 13.4 L18.8 21.3 L12 16.6 L5.2 21.3 L7.6 13.4 L1.1 8.4 L9.3 8.3 Z";
 
 /// Seconds -> "12h" (rounded to the nearest half hour below 10h).
 pub fn format_duration(seconds: i64) -> String {
@@ -375,9 +416,9 @@ mod tests {
 
     #[test]
     fn ratings_map_to_half_stars() {
-        assert_eq!(format_rating(7, RatingDisplay::Stars), "★★★½");
-        assert_eq!(format_rating(10, RatingDisplay::Stars), "★★★★★");
-        assert_eq!(format_rating(1, RatingDisplay::Stars), "½");
+        assert_eq!(format_rating(7, RatingDisplay::Stars), "3.5 stars");
+        assert_eq!(format_rating(10, RatingDisplay::Stars), "5 stars");
+        assert_eq!(format_rating(2, RatingDisplay::Stars), "1 star");
         assert_eq!(format_rating(7, RatingDisplay::OutOfTen), "7");
     }
 

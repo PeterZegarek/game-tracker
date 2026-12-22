@@ -107,7 +107,7 @@ pub fn FinishGame(id: i64) -> Element {
                                     score.set(Some(s));
                                     position.set(None);
                                 },
-                                "{format_rating(s, display)}"
+                                super::Rating { rating: s, display, star: 10 }
                             }
                         }
                     }

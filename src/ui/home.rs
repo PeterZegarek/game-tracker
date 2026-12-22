@@ -5,7 +5,7 @@
 use dioxus::prelude::*;
 
 use super::cover::Cover;
-use super::{AppState, Modal, View, format_date, format_duration, format_rating, score_color};
+use super::{AppState, Modal, View, format_date, format_duration, score_color};
 use crate::db::{Game, Status};
 
 #[component]
@@ -103,7 +103,7 @@ fn ScoreRow(score: i64, games: Vec<(usize, Game)>, total: usize) -> Element {
                 state.dragging.set(None);
             },
             div { class: "score-label", style: "background: {score_color(score)}",
-                span { class: "score-number", "{format_rating(score, display)}" }
+                span { class: "score-number", super::Rating { rating: score, display, star: 13 } }
                 span { class: "score-count", "{label}" }
             }
             div { class: if is_empty { "score-games empty" } else { "score-games" },

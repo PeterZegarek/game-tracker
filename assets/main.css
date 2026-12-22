@@ -146,7 +146,7 @@ code { background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
 .step { display: flex; flex-direction: column; gap: 10px; }
 .step h2 { font-size: 15px; }
 .score-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-.score-button { width: 62px; height: 48px; font-weight: 700; font-size: 17px; }
+.score-button { width: 62px; height: 48px; padding: 0; font-weight: 700; font-size: 17px; }
 .score-button.on { background: var(--gold); color: #121318; border-color: var(--gold); }
 .placement { display: flex; gap: 6px; flex-wrap: wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .placement-new .cover { outline: 2px solid var(--gold); outline-offset: 2px; }
@@ -197,3 +197,6 @@ code { background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
 .share-preview { background: #0E0F13; border: 1px solid var(--line-2); border-radius: 10px; min-height: 220px; max-height: 58vh; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 12px; }
 .share-preview img { width: 100%; height: auto; border-radius: 6px; }
 .share-preview .hint { align-self: center; }
+
+/* Star ratings drawn as shapes */
+.stars { display: inline-flex; align-items: center; gap: 1px; line-height: 0; vertical-align: middle; }

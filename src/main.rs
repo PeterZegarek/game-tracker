@@ -17,7 +17,9 @@ fn main() {
     let window = WindowBuilder::new()
         .with_title("Game Tracker")
         .with_inner_size(LogicalSize::new(1240.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(900.0, 600.0));
+        .with_min_inner_size(LogicalSize::new(900.0, 600.0))
+        // Opens maximized (title bar and taskbar stay visible).
+        .with_maximized(true);
 
     let mut config = Config::new()
         .with_window(window)
