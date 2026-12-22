@@ -20,7 +20,7 @@ pub enum RatingDisplay {
     Stars,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// Folder that holds the database, backups and exports.
@@ -29,23 +29,8 @@ pub struct Config {
     pub igdb_client_id: String,
     pub igdb_client_secret: String,
     pub rating_display: RatingDisplay,
-    /// Writes a dated backup when the window closes.
-    pub backup_on_close: bool,
     /// Set once the first-launch platform question was answered or skipped.
     pub platforms_asked: bool,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Config {
-            data_folder: None,
-            igdb_client_id: String::new(),
-            igdb_client_secret: String::new(),
-            rating_display: RatingDisplay::default(),
-            backup_on_close: true,
-            platforms_asked: false,
-        }
-    }
 }
 
 impl Config {

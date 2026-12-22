@@ -31,21 +31,46 @@ pub fn SettingsView() -> Element {
         }
     };
 
-    // Picks a new folder. If it has no database yet, the current one is copied there.
+    // Picks a new folder and moves your data there: database, backups,
+    // exports and covers. Copies are checked before anything old is removed.
+    // A folder that already has a database is opened as-is; nothing is
+    // overwritten or deleted then.
     let choose_folder = move |_| {
         spawn(async move {
             let Some(handle) = rfd::AsyncFileDialog::new().set_title("Choose where to keep your game data").pick_folder().await else {
                 return;
             };
             let folder = handle.path().to_path_buf();
-            let old_db = state.config.read().db_path();
+            let old_folder = state.config.read().data_folder();
             let new_db = folder.join(DB_FILE_NAME);
-            if !new_db.exists() && old_db.exists() && state.check(Db::new(&old_db).backup_to(&new_db)).is_none() {
+
+            if new_db.exists() {
+                save_config(&|c| c.data_folder = Some(folder.clone()));
+                state.check(state.db().init());
+                state.notify(format!(
+                    "That folder already had a database, so the app is using it now. Nothing was moved; your previous data is still in {}",
+                    old_folder.display()
+                ));
+                state.refresh();
                 return;
             }
+
+            let Some(copied) = state.check(crate::relocate::copy_to(&old_folder, &folder)) else { return };
             save_config(&|c| c.data_folder = Some(folder.clone()));
+            if state.config.read().data_folder() != folder {
+                return; // config couldn't be saved; the old files stay and the error is showing
+            }
             state.check(state.db().init());
-            state.notify(format!("Now using {}", new_db.display()));
+            let failed = crate::relocate::remove_old(&old_folder, &copied);
+            let mut message = format!("Moved your data to {}", folder.display());
+            if failed + copied.kept.len() > 0 {
+                message.push_str(&format!(
+                    ". {} file(s) were left in {} (a same-named file was already in the new folder, or it couldn't be removed)",
+                    failed + copied.kept.len(),
+                    old_folder.display()
+                ));
+            }
+            state.notify(message);
             state.refresh();
         });
     };
@@ -122,14 +147,6 @@ pub fn SettingsView() -> Element {
                     button { class: "primary", onclick: move |_| run(export::backup, "Backup"), "Back up now" }
                     button { onclick: move |_| open_folder(&state.config.read().backups_folder()), "Open backups folder" }
                     button { onclick: restore, "Restore a backup…" }
-                }
-                label { class: "checkbox",
-                    input {
-                        r#type: "checkbox",
-                        checked: config.backup_on_close,
-                        onchange: move |e| save_config(&|c| c.backup_on_close = e.checked()),
-                    }
-                    " Also back up automatically when I close the app"
                 }
             }
             section { class: "card",

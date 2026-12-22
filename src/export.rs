@@ -17,7 +17,7 @@ fn output_path(data_folder: &Path, subfolder: &str, extension: &str) -> Result<P
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = timestamp();
     let mut path = dir.join(format!("games-{stamp}.{extension}"));
-    // Two saves in the same second (say, Back up then closing the app) get -2, -3, ...
+    // Two saves in the same second (say, two quick clicks on Back up) get -2, -3, ...
     let mut n = 2;
     while path.exists() {
         path = dir.join(format!("games-{stamp}-{n}.{extension}"));

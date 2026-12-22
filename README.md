@@ -23,7 +23,7 @@ The keys are saved only in your local config file (`%APPDATA%\GameTracker\config
 Default folder: `Documents\GameTracker\` (change it in Settings).
 
 - `games.sqlite`: the database
-- `backups\`: dated copies from **Back up** and from closing the app
+- `backups\`: dated copies from the **Back up** button
 - `exports\`: CSV and JSON exports, and rankings images (**Share image** on the Rankings page)
 - `covers\`: cover art saved for the rankings image
 

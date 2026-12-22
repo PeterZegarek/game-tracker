@@ -6,6 +6,7 @@ mod db;
 mod export;
 mod igdb;
 mod platforms;
+mod relocate;
 mod share;
 mod ui;
 

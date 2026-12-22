@@ -11,8 +11,6 @@ mod picker;
 mod settings;
 mod share;
 
-use dioxus::desktop::tao::event::{Event, WindowEvent};
-use dioxus::desktop::use_wry_event_handler;
 use dioxus::prelude::*;
 
 use crate::config::{Config, RatingDisplay};
@@ -197,16 +195,6 @@ pub fn App() -> Element {
         state.check(state.db().init());
         if !state.config.read().platforms_asked {
             state.modal.set(Some(Modal::Platforms));
-        }
-    });
-
-    // Optional backup when the window closes.
-    use_wry_event_handler(move |event, _| {
-        if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event {
-            let config = state.config.read();
-            if config.backup_on_close && config.db_path().exists() {
-                let _ = export::backup(&state.db(), &config.data_folder());
-            }
         }
     });
 
