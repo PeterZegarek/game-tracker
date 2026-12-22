@@ -332,6 +332,8 @@ impl Db {
         let order = match status {
             Status::Backlog => "backlog_pos IS NULL, backlog_pos, id",
             Status::Finished => "rating IS NULL, rating DESC, rank_in_score, title COLLATE NOCASE",
+            // Newest start first; games with no start date go last.
+            Status::Playing => "start_date IS NULL, start_date DESC, id DESC",
             _ => "updated_at DESC",
         };
         self.query(
@@ -766,6 +768,22 @@ mod tests {
         let game = db.get(id).unwrap().unwrap();
         assert_eq!(game.status, Status::Finished);
         assert!(game.end_date.is_some());
+    }
+
+    #[test]
+    fn now_playing_is_newest_start_first() {
+        let db = temp_db();
+        let old = add(&db, "Old", Status::Playing);
+        let undated = add(&db, "Undated", Status::Playing);
+        let new = add(&db, "New", Status::Playing);
+        let conn = db.connect().unwrap();
+        conn.execute("UPDATE games SET start_date = '2026-11-01' WHERE id = ?1", [old]).unwrap();
+        conn.execute("UPDATE games SET start_date = '2026-12-14' WHERE id = ?1", [new]).unwrap();
+        conn.execute("UPDATE games SET start_date = NULL WHERE id = ?1", [undated]).unwrap();
+        // Editing a game must not move it.
+        conn.execute("UPDATE games SET updated_at = '2099-01-01' WHERE id = ?1", [old]).unwrap();
+        let ids: Vec<i64> = db.by_status(Status::Playing).unwrap().iter().map(|g| g.id).collect();
+        assert_eq!(ids, [new, old, undated]);
     }
 
     #[test]

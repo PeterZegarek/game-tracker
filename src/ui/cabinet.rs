@@ -541,6 +541,37 @@ pub fn score_label(score: i64, display: RatingDisplay) -> Element {
     rsx! { Rating { rating: score, display, star: 24 } }
 }
 
+pub const PAUSED_TEXT: &str = "Paused. It's on the Paused shelf.";
+
+/// How much each now-playing game shows, from how much room it gets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Detail {
+    /// Name, platform and start date, Finished and Pause.
+    Full,
+    /// Name and Finished.
+    Name,
+    /// Just the boxes, packed like any shelf.
+    Boxes,
+}
+
+/// With two or more games: the gap between them, the width each one gets,
+/// and how much it shows. `inner` is the row's width, `height` the box height.
+pub fn playing_detail(n: usize, inner: f64, height: f64, slot: bool) -> (f64, f64, Detail) {
+    let gap = if n > 3 { 16.0 } else { 24.0 };
+    let slot = if slot { 136.0 } else { 0.0 };
+    let n = n.max(1) as f64;
+    let room = ((inner - slot - gap * (n - 1.0)) / n).min(470.0);
+    let spare = room - 0.75 * height - 50.0;
+    let detail = if spare >= 188.0 {
+        Detail::Full
+    } else if spare >= 110.0 {
+        Detail::Name
+    } else {
+        Detail::Boxes
+    };
+    (gap, room, detail)
+}
+
 /// What you're playing now, standing on top of the cabinet, with the page's
 /// tools on the right.
 #[component]
@@ -556,90 +587,214 @@ pub fn NowPlaying(
     let hours_on = !state.config.read().hide_hours;
     let height = sizes.playing_height();
     let aim = accepts_drop && (state.drop_at)().is_some_and(|d| d.shelf == ShelfKey::Playing) && (state.dragging)().is_some();
-    let class = if aim { "np aim" } else { "np" };
     let has_backlog = state.db().by_status(Status::Backlog).is_ok_and(|b| !b.is_empty());
     let few = games.len() < 3 && has_backlog;
+    let many = games.len() >= 2;
+    // The row's own width, measured, so the games can share it.
+    let mut inner = use_signal(|| 0.0f64);
+    let n = games.len();
+    let (gap, room, detail) = playing_detail(n, *inner.read(), height, few);
+    let mut class = if many { "np np-many".to_string() } else { "np".to_string() };
+    if aim {
+        class.push_str(" aim");
+    }
 
-    rsx! {
-        section {
-            class,
-            "aria-label": "Now playing",
-            ondragover: move |e: DragEvent| {
-                if !accepts_drop || (state.dragging)().is_none() {
-                    return;
-                }
-                e.prevent_default();
-                if *state.drop_at.peek() != Some(DropAt { shelf: ShelfKey::Playing, n: 0 }) {
-                    state.drop_at.set(Some(DropAt { shelf: ShelfKey::Playing, n: 0 }));
-                }
-            },
-            ondrop: move |e: DragEvent| {
-                if !accepts_drop {
-                    return;
-                }
-                e.prevent_default();
-                let dragged = (state.dragging)();
-                state.dragging.set(None);
-                state.drop_at.set(None);
-                if let Some(id) = dragged {
-                    let title = state.db().get(id).ok().flatten().map(|g| g.title).unwrap_or_default();
-                    state.write(state.db().place_in_status(id, Status::Playing, None));
-                    state.notify(format!("Now playing {title}"));
-                }
-            },
-            for game in games {
-                {
-                    let id = game.id;
-                    let mut meta = Vec::new();
-                    if let Some(tag) = game.owned_on.iter().find_map(|p| platforms.tag(*p)) {
-                        meta.push(crate::platforms::everyday_name(&tag.platform));
-                    }
-                    if let Some(start) = &game.start_date {
-                        meta.push(format!("started {}", format_date(start)));
-                    }
-                    if let Some(h) = typical_hours(&game) {
-                        meta.push(format!("about {} long", total_hours_text(h)));
-                    }
-                    let meta = meta.join(", ");
-                    let hours = if hours_on { SpineHours::Typical.of(&game) } else { None };
-                    rsx! {
-                        div { key: "{id}", class: "np-game",
-                            GameBox {
-                                game: game.clone(),
-                                height,
-                                spot: Spot { index: 0, front: true, flip: false },
-                                hours,
-                                kind: SpineHours::Typical,
-                                margin: 10.0,
-                                slot: Some((ShelfKey::Playing, 0)),
-                            }
-                            div { class: "np-text",
-                                div { class: "soft", "Now playing" }
-                                h3 { "{game.title}" }
-                                if !meta.is_empty() {
-                                    div { class: "soft np-meta", "{meta}" }
+    let ondragover = move |e: DragEvent| {
+        if !accepts_drop || (state.dragging)().is_none() {
+            return;
+        }
+        e.prevent_default();
+        if *state.drop_at.peek() != Some(DropAt { shelf: ShelfKey::Playing, n: 0 }) {
+            state.drop_at.set(Some(DropAt { shelf: ShelfKey::Playing, n: 0 }));
+        }
+    };
+    let ondrop = move |e: DragEvent| {
+        if !accepts_drop {
+            return;
+        }
+        e.prevent_default();
+        let dragged = (state.dragging)();
+        state.dragging.set(None);
+        state.drop_at.set(None);
+        if let Some(id) = dragged {
+            let title = state.db().get(id).ok().flatten().map(|g| g.title).unwrap_or_default();
+            state.write(state.db().place_in_status(id, Status::Playing, None));
+            state.notify(format!("Now playing {title}"));
+        }
+    };
+    let pause = move |id: i64| {
+        state.write(state.db().set_status(id, Status::Paused));
+        state.notify(PAUSED_TEXT);
+    };
+    let meta_of = move |game: &Game, with_hours: bool| {
+        let mut meta = Vec::new();
+        if let Some(tag) = game.owned_on.iter().find_map(|p| platforms.tag(*p)) {
+            meta.push(crate::platforms::everyday_name(&tag.platform));
+        }
+        if let Some(start) = &game.start_date {
+            meta.push(format!("started {}", format_date(start)));
+        }
+        if with_hours && let Some(h) = typical_hours(game) {
+            meta.push(format!("about {} long", total_hours_text(h)));
+        }
+        meta.join(", ")
+    };
+    let hours_of = move |g: &Game| if hours_on { SpineHours::Typical.of(g) } else { None };
+    let slot_button = rsx! {
+        button { class: "slot", onclick: move |_| state.view.set(View::Lists), "Start something from your backlog" }
+    };
+
+    // One game: exactly as before.
+    if !many {
+        return rsx! {
+            section { class, "aria-label": "Now playing", ondragover, ondrop,
+                for game in games {
+                    {
+                        let id = game.id;
+                        let meta = meta_of(&game, true);
+                        let hours = hours_of(&game);
+                        rsx! {
+                            div { key: "{id}", class: "np-game",
+                                GameBox {
+                                    game: game.clone(),
+                                    height,
+                                    spot: Spot { index: 0, front: true, flip: false },
+                                    hours,
+                                    kind: SpineHours::Typical,
+                                    margin: 10.0,
+                                    slot: Some((ShelfKey::Playing, 0)),
                                 }
-                                div { class: "row",
-                                    button { class: "btn pri", onclick: move |_| state.modal.set(Some(Modal::Finish(id))), "Finished" }
-                                    button {
-                                        class: "btn",
-                                        onclick: move |_| {
-                                            state.write(state.db().set_status(id, Status::Paused));
-                                            state.notify("Paused. It's on the Paused shelf.");
-                                        },
-                                        "Pause"
+                                div { class: "np-text",
+                                    div { class: "soft", "Now playing" }
+                                    h3 { "{game.title}" }
+                                    if !meta.is_empty() {
+                                        div { class: "soft np-meta", "{meta}" }
+                                    }
+                                    div { class: "row",
+                                        button { class: "btn pri", onclick: move |_| state.modal.set(Some(Modal::Finish(id))), "Finished" }
+                                        button { class: "btn", onclick: move |_| pause(id), "Pause" }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                if few {
+                    {slot_button}
+                }
+                span { class: "fill" }
+                div { class: "row tools", {tools} }
             }
-            if few {
-                button { class: "slot", onclick: move |_| state.view.set(View::Lists), "Start something from your backlog" }
+        };
+    }
+
+    // Boxes only: the same packing as any shelf, so the ones started longest
+    // ago turn first and a second row opens when that isn't enough.
+    let rows = if detail == Detail::Boxes {
+        let items: Vec<Item> = games.iter().map(|g| Item { hours: hours_of(g), keep_front: false }).collect();
+        shelf::pack(&items, height, *inner.read() + 16.0, 16.0)
+    } else {
+        Vec::new()
+    };
+    let last = rows.len().saturating_sub(1);
+    let list_style = format!("gap: {gap}px");
+    let item_style = format!("width: {}px", room.floor());
+
+    rsx! {
+        section {
+            class,
+            "aria-label": "Now playing",
+            ondragover,
+            ondrop,
+            div { class: "np-head",
+                h2 { "Now playing" }
+                if n >= 5 {
+                    span { class: "soft np-count", "{n} games" }
+                }
+                span { class: "fill" }
+                div { class: "row tools", {tools} }
             }
-            span { class: "fill" }
-            div { class: "row tools", {tools} }
+            div {
+                class: "np-body",
+                onresize: move |e: Event<ResizeData>| {
+                    if let Ok(size) = e.get_content_box_size() {
+                        let w = size.width.round();
+                        if (w - *inner.peek()).abs() > 1.0 {
+                            inner.set(w);
+                        }
+                    }
+                },
+                if detail == Detail::Boxes {
+                    for (r, row) in rows.iter().enumerate() {
+                        div { key: "row-{r}", class: "np-line",
+                            for spot in row.iter().copied() {
+                                {
+                                    let game = games[spot.index].clone();
+                                    let hours = hours_of(&game);
+                                    let margin = if spot.front { 16.0 } else { shelf::SIDE_GAP };
+                                    rsx! {
+                                        GameBox {
+                                            key: "{game.id}",
+                                            game,
+                                            height,
+                                            spot,
+                                            hours,
+                                            kind: SpineHours::Typical,
+                                            margin,
+                                            slot: Some((ShelfKey::Playing, spot.index)),
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if r < last {
+                            div { key: "board-{r}", class: "np-board" }
+                        }
+                    }
+                } else {
+                    div { class: if n > 3 { "np-list tight" } else { "np-list" }, style: "{list_style}",
+                        for game in games.iter().cloned() {
+                            {
+                                let id = game.id;
+                                let meta = meta_of(&game, false);
+                                let hours = hours_of(&game);
+                                rsx! {
+                                    div { key: "{id}", class: "np-game", style: "{item_style}",
+                                        GameBox {
+                                            game: game.clone(),
+                                            height,
+                                            spot: Spot { index: 0, front: true, flip: false },
+                                            hours,
+                                            kind: SpineHours::Typical,
+                                            margin: 10.0,
+                                            slot: Some((ShelfKey::Playing, 0)),
+                                        }
+                                        div { class: "np-text",
+                                            if detail == Detail::Full {
+                                                h3 { "{game.title}" }
+                                                if !meta.is_empty() {
+                                                    div { class: "soft np-meta", "{meta}" }
+                                                }
+                                            } else {
+                                                h3 { class: "np-name", "{game.title}" }
+                                            }
+                                            div { class: "row np-buttons",
+                                                button { class: "btn pri", onclick: move |_| state.modal.set(Some(Modal::Finish(id))), "Finished" }
+                                                if detail == Detail::Full {
+                                                    button { class: "btn", onclick: move |_| pause(id), "Pause" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if few {
+                            {slot_button}
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -690,6 +845,20 @@ pub fn Cabinet(children: Element) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn now_playing_shows_less_as_it_fills() {
+        // 1440 wide: the row is about 1240 wide and boxes are 168 high.
+        assert_eq!(playing_detail(3, 1240.0, 168.0, false).2, Detail::Full);
+        assert_eq!(playing_detail(4, 1240.0, 168.0, false).2, Detail::Name);
+        assert_eq!(playing_detail(10, 1240.0, 168.0, false).2, Detail::Boxes);
+        // Two games never get more than 470 each.
+        assert_eq!(playing_detail(2, 1800.0, 168.0, false).1, 470.0);
+        // The dashed slot takes room too.
+        let (gap, room, _) = playing_detail(2, 1000.0, 132.0, true);
+        assert_eq!(gap, 24.0);
+        assert_eq!(room, (1000.0 - 136.0 - 24.0) / 2.0);
+    }
 
     #[test]
     fn hours_read_naturally() {

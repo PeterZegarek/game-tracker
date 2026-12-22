@@ -53,6 +53,18 @@ const ESCAPE_JS: &str = "if (!window.__esc) { window.__esc = true; document.addE
   ov.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
 }); }";
 
+/// Opens a web address in the normal browser, never in the app window.
+pub fn open_in_browser(url: &str) {
+    let result = if cfg!(target_os = "windows") {
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    drop(result);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum View {
     Rankings,

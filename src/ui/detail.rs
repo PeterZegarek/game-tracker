@@ -3,7 +3,7 @@
 
 use dioxus::prelude::*;
 
-use super::cabinet::{SpineHours, color_of, hours_text, typical_hours};
+use super::cabinet::{PAUSED_TEXT, SpineHours, color_of, hours_text, typical_hours};
 use super::{AppState, Modal, Rating, format_rating};
 use crate::config::RatingDisplay;
 use crate::cover_color;
@@ -238,6 +238,15 @@ pub fn GameDetail(id: i64) -> Element {
                                     state.modal.set(Some(Modal::Finish(id)));
                                 },
                                 "Finished"
+                            }
+                            button {
+                                class: "btn lg",
+                                onclick: move |_| {
+                                    state.write(state.db().set_status(id, Status::Paused));
+                                    state.notify(PAUSED_TEXT);
+                                    close_game(state, id);
+                                },
+                                "Pause"
                             }
                         }
                         button {

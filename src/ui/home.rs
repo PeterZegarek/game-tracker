@@ -130,5 +130,14 @@ pub fn HomeView() -> Element {
                 }
             }
         }
+        p { class: "soft credit",
+            "Game info and covers from "
+            // A button, so the page never navigates inside the app window.
+            button {
+                class: "credit-link",
+                onclick: move |_| super::open_in_browser("https://www.igdb.com"),
+                "IGDB"
+            }
+        }
     }
 }
