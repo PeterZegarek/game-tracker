@@ -572,6 +572,17 @@ pub fn playing_detail(n: usize, inner: f64, height: f64, slot: bool) -> (f64, f6
     (gap, room, detail)
 }
 
+/// The now-playing row's width for a cabinet width, from the page's CSS
+/// margins and padding. Used until the row reports its own width, so the first
+/// frame already has the right layout.
+pub fn playing_width(case: f64) -> f64 {
+    let mut vw = case + 64.0;
+    for _ in 0..3 {
+        vw = case + 2.0 * (0.022 * vw).clamp(10.0, 32.0);
+    }
+    case - 2.0 * (0.05 * vw).clamp(30.0, 68.0)
+}
+
 /// What you're playing now, standing on top of the cabinet, with the page's
 /// tools on the right.
 #[component]
@@ -591,7 +602,7 @@ pub fn NowPlaying(
     let few = games.len() < 3 && has_backlog;
     let many = games.len() >= 2;
     // The row's own width, measured, so the games can share it.
-    let mut inner = use_signal(|| 0.0f64);
+    let mut inner = use_signal(|| playing_width(*state.case_width.peek()));
     let n = games.len();
     let (gap, room, detail) = playing_detail(n, *inner.read(), height, few);
     let mut class = if many { "np np-many".to_string() } else { "np".to_string() };
@@ -845,6 +856,14 @@ pub fn Cabinet(children: Element) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn now_playing_starts_from_the_cabinet_width() {
+        // 1440 wide: the cabinet is 1376 and the row 1240.
+        assert_eq!(playing_width(1376.0), 1240.0);
+        // 1000 wide: margins 22 and padding 50.
+        assert!((playing_width(956.0) - 856.0).abs() < 0.5);
+    }
 
     #[test]
     fn now_playing_shows_less_as_it_fills() {

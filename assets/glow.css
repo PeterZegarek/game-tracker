@@ -236,3 +236,5 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .credit { text-align: center; font-size: 14px; line-height: 20px; margin: 18px 0 0; }
 .credit-link { all: unset; cursor: pointer; padding: 12px 0; color: #fff; font-weight: 700; text-decoration: underline; text-decoration-color: #ffffff70; text-underline-offset: 3px; }
 .credit-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
+.np.aim .np-line .cv, .np.aim .np-line .sd { box-shadow: 0 0 0 3px #fff; }
+.np-text .np-name { margin: 3px 0 8px; }
