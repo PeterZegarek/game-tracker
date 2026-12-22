@@ -93,8 +93,8 @@ impl HoursCategory {
 
     pub fn label(self) -> &'static str {
         match self {
-            HoursCategory::Main => "Main story",
-            HoursCategory::MainExtras => "Main + extras",
+            HoursCategory::Main => "Main",
+            HoursCategory::MainExtras => "Main and extras",
             HoursCategory::Completionist => "Completionist",
         }
     }

@@ -2,7 +2,7 @@
    The covers are the color; everything else stays dark and quiet. */
 
 html { color-scheme: dark; background: #0f0e11; }
-html, body { margin: 0; height: auto; min-height: 100%; background: #0f0e11; color: #fff; font-family: Rubik, Arial, sans-serif; font-weight: 500; font-size: 15px; line-height: 1.35; }
+html, body { margin: 0; height: auto; min-height: 100%; background: #0f0e11; color: #fff; font-family: Rubik, Arial, sans-serif; font-weight: 500; font-size: 15px; line-height: normal; }
 html:has(.ov) { overflow: hidden; }
 * { box-sizing: border-box; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; border-radius: 0; }
@@ -85,7 +85,7 @@ p { margin: 0; }
 
 /* ---- A box turned spine out ---- */
 .sd { flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0 10px; border-radius: 7px; background-image: linear-gradient(90deg, #0005, #fff3 22%, #0000 50%, #0004); box-shadow: 3px 5px 8px #0008; }
-.sd b { flex: 1; min-height: 0; margin-bottom: 9px; font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.sd b { flex: 1; min-height: 0; margin-bottom: 9px; font-size: 13px; line-height: 15px; font-weight: 700; overflow: hidden; white-space: normal; max-width: 30px; text-overflow: clip; }
 .hh { font-size: 13px; font-weight: 800; white-space: nowrap; line-height: 1; }
 .star { width: 27px; height: 27px; margin: -4px 0 8px; border-radius: 50%; display: grid; place-items: center; flex: none; background: conic-gradient(from 20deg, #ffe9a3, #f0ac2e, #fff3c4, #e79c1c, #ffe08a, #f4b73d, #ffe9a3); }
 .pop { position: absolute; left: 100%; top: 0; bottom: 0; overflow: hidden; border-radius: 2px 12px 12px 2px; opacity: 0; pointer-events: none; transform-origin: left; transform: perspective(900px) rotateY(75deg); transition: transform .2s ease-out, opacity .1s; }
@@ -104,6 +104,42 @@ p { margin: 0; }
 .gap { flex: none; align-self: stretch; }
 .bar { flex: none; width: 3px; align-self: stretch; margin-right: 13px; background: #fff; border-radius: 2px; }
 
+/* ---- Full-page views over the cabinet ---- */
+.ov { position: fixed; inset: 0; z-index: 50; width: 100%; height: 100%; margin: 0; border: 0; color: #fff; overflow: auto; display: flex; animation: in .2s ease-out; }
+@keyframes in { from { opacity: 0; } }
+.sheet { margin: auto; width: min(1120px, 100%); padding: clamp(20px, 3vw, 44px); }
+.game-sheet { width: min(1300px, 100%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 44px clamp(56px, 8vw, 120px); }
+.game-col { min-width: 0; flex: 1 1 380px; max-width: 600px; }
+.edit-col { max-width: 690px; display: flex; flex-direction: column; gap: 20px; }
+.big { position: relative; transform-style: preserve-3d; transform: rotateY(var(--ry, 30deg)) rotateX(var(--rx, 0deg)); transition: transform .18s ease-out; }
+.big-art, .big-blk { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 2px 14px 14px 2px; }
+.big-blk { font-size: 40px; }
+.big-seal { right: -14px; top: -14px; width: 64px; height: 64px; font-size: 16px; }
+.bs { position: absolute; right: 100%; top: 0; height: 100%; transform-origin: right; transform: rotateY(-90deg); display: flex; flex-direction: column; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 0; border-radius: 6px 0 0 6px; overflow: hidden; }
+.bs b { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 24px; font-weight: 800; line-height: 1; white-space: nowrap; }
+.bs .bs-title { flex: 1; min-height: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.big-score { font-size: 72px; font-weight: 900; line-height: 1; min-height: 72px; display: flex; align-items: center; }
+.big-score .stars { display: inline-flex; gap: 4px; }
+.big-status { font-size: 40px; }
+.game-title { font-size: 36px; line-height: 1.1; margin: 12px 0 8px; }
+.game-rank { font-size: 17px; line-height: 1.5; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 9px 26px; margin: 22px 0; font-size: 16px; }
+.facts dd { margin: 0; font-weight: 700; }
+.thoughts { font-size: 17px; line-height: 1.55; margin-bottom: 26px; max-width: 56ch; white-space: pre-wrap; }
+.game-col > .row:last-child { margin-top: 22px; }
+.typical { font-size: 15px; }
+.swatch { width: 44px; height: 44px; border-radius: 22px; }
+
+/* ---- Forms ---- */
+input, textarea, select { font: inherit; font-size: 16px; font-weight: 500; color: #fff; background: #0f0e1199; border: 1.5px solid #ffffff3d; border-radius: 16px; min-height: 46px; padding: 10px 16px; width: 100%; color-scheme: dark; }
+textarea { resize: vertical; line-height: 1.45; border-radius: 18px; }
+select { appearance: auto; }
+input::placeholder, textarea::placeholder { color: #b3b0bd; }
+input:focus, textarea:focus, select:focus { outline: none; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.f { display: flex; flex-direction: column; gap: 8px; font-size: 15px; font-weight: 700; min-width: 0; }
+.trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
+
 /* ---- Toast ---- */
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); max-width: min(720px, 86vw); display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 20px; border-radius: 22px; background: #fff; color: #0f0e11; font-weight: 700; cursor: pointer; box-shadow: 0 10px 30px #000a; z-index: 90; }
 .toast.error { background: #2a1216; color: #ffd6cf; box-shadow: inset 0 0 0 1.5px #ff8f80, 0 10px 30px #000a; border-radius: 16px; padding: 10px 16px 10px 20px; }
@@ -111,5 +147,6 @@ p { margin: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+  .big { transform: rotateY(30deg); }
   .k:hover, .k:focus-visible, .sd:hover, .sd:focus-visible, .k:active, .up .k, .k.up { transform: none; }
 }

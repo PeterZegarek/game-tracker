@@ -1,74 +1,330 @@
-//! Side panel for viewing and editing one game.
+//! The game's page: the box comes off the shelf, big and lit by its color,
+//! and turns as the mouse moves. Edit opens the form beside it.
 
 use dioxus::prelude::*;
 
-use super::cover::Cover;
-use super::{AppState, format_duration, format_rating, score_color};
+use super::cabinet::{SpineHours, color_of, hours_text, typical_hours};
+use super::{AppState, Modal, Rating, format_rating};
+use crate::config::RatingDisplay;
+use crate::cover_color;
+use crate::covers;
 use crate::db::{Game, HoursCategory, Status};
 use crate::igdb;
+use crate::platforms::everyday_name;
+
+/// "1st", "2nd", "3rd", "11th"…
+pub fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (1, 11) | (2, 12) | (3, 13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// "2024-04-25" -> "Apr 25, 2024"
+fn long_date(date: &str) -> String {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(|d| d.format("%b %-d, %Y").to_string())
+        .unwrap_or_else(|_| date.to_string())
+}
+
+/// Closes the game page and puts keyboard focus back on the box it came from.
+pub fn close_game(mut state: AppState, id: i64) {
+    state.selected.set(None);
+    document::eval(&format!(
+        "requestAnimationFrame(() => document.querySelector('[data-box=\"{id}\"]')?.focus({{ preventScroll: true }}))"
+    ));
+}
+
+/// The big box: spine with the title and hours, then the cover.
+#[component]
+pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
+    let state = use_context::<AppState>();
+    let mut broken = use_signal(|| false);
+    let hours_on = !state.config.read().hide_hours;
+    let hours = if hours_on { kind.of(&game) } else { None };
+    let color = color_of(&game);
+    let (spine_bg, ink) = cover_color::spine(&color);
+    let spine = hours.map_or(34.0, |h| 44.0 + (h.min(120.0) * 0.35).round());
+    let width = (height * 0.75).round();
+    let text = hours
+        .map(|h| match kind {
+            SpineHours::Mine => hours_text(h),
+            SpineHours::Typical => format!("~{}", hours_text(h)),
+        })
+        .unwrap_or_default();
+    rsx! {
+        div { "aria-hidden": "true", style: "perspective: 1400px; flex: 0 0 auto",
+            div { class: "big", style: "width: {width}px; height: {height}px",
+                span {
+                    class: "bs",
+                    style: "width: {spine}px; background: linear-gradient(90deg, #0005, #fff3 80%, #0003), {spine_bg}; color: {ink}",
+                    b { class: "bs-title", "{game.title}" }
+                    b { "{text}" }
+                }
+                // Coplanar layers in a 3D box can draw in either order, so
+                // only one face is shown: the art, or the title if it can't load.
+                match game.cover_url.as_ref().filter(|_| !broken()) {
+                    Some(url) => rsx! {
+                        img { class: "big-art", src: covers::screen_src(url), alt: "", draggable: "false", onerror: move |_| broken.set(true) }
+                    },
+                    None => rsx! {
+                        span { class: "blk big-blk", style: "background: linear-gradient(150deg, #ffffff2e, #0004), {color}; color: {ink}", "{game.title}" }
+                    },
+                }
+                if game.completed_100 {
+                    span { class: "seal big-seal", "100%" }
+                }
+            }
+        }
+    }
+}
 
 #[component]
 pub fn GameDetail(id: i64) -> Element {
     let mut state = use_context::<AppState>();
-    // An editable copy. Changes are written to the database on Save.
-    let mut draft = use_signal(|| state.check(state.db().get(id)).flatten());
-    let mut confirm_delete = use_signal(|| false);
-    let mut fetching = use_signal(|| false);
-
-    let Some(game) = draft() else {
-        return rsx! {};
-    };
+    let mut editing = use_signal(|| false);
     let _ = (state.revision)();
     let db = state.db();
+    let Some(game) = state.check(db.get(id)).flatten() else {
+        return rsx! {};
+    };
     let display = state.rating_display();
     let platforms = state.platforms();
     let ranked = state.check(db.ranked()).unwrap_or_default();
-    // Where the saved copy sits: overall and within its score.
-    let saved = state.check(db.get(id)).flatten();
-    let position = saved.as_ref().and_then(|s| s.rating).map(|score| {
+    let kind = if game.status == Status::Finished { SpineHours::Mine } else { SpineHours::Typical };
+    let color = color_of(&game);
+
+    if editing() {
+        return rsx! {
+            GameEdit { key: "{id}", game, on_done: move |_| editing.set(false) }
+        };
+    }
+
+    // Where it stands.
+    let same: Vec<i64> = ranked.iter().filter(|g| game.rating.is_some() && g.rating == game.rating).map(|g| g.id).collect();
+    let within = same.iter().position(|x| *x == id);
+    let rank_line = if let (Some(_), Some(at)) = (game.rating, within) {
         let overall = ranked.iter().position(|g| g.id == id).map_or(0, |p| p + 1);
-        let same: Vec<_> = ranked.iter().filter(|g| g.rating == Some(score)).collect();
-        let within = same.iter().position(|g| g.id == id).map_or(0, |p| p + 1);
-        (score, overall, within, same.len())
-    });
+        let mut line = format!("{} overall", ordinal(overall));
+        if same.len() > 1 {
+            line.push_str(&format!(", {} of the {} on its shelf", ordinal(at + 1), same.len()));
+        }
+        line
+    } else {
+        match game.status {
+            Status::Backlog => {
+                let backlog = state.check(db.by_status(Status::Backlog)).unwrap_or_default();
+                match backlog.iter().position(|g| g.id == id) {
+                    Some(0) => "Next up".to_string(),
+                    Some(n) => format!("{} in line", ordinal(n + 1)),
+                    None => String::new(),
+                }
+            }
+            Status::Paused => chrono::NaiveDateTime::parse_from_str(&game.updated_at, "%Y-%m-%d %H:%M:%S")
+                .map(|d| format!("Paused since {}", d.format("%B")))
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    };
+
+    let mut facts: Vec<(&str, String)> = Vec::new();
+    if let Some(d) = game.end_date.as_deref().filter(|d| !d.is_empty()) {
+        facts.push(("Finished", long_date(d)));
+    }
+    if let Some(d) = game.start_date.as_deref().filter(|d| !d.is_empty()) {
+        facts.push(("Started", long_date(d)));
+    }
+    if let Some(h) = game.hours.filter(|h| *h > 0.0) {
+        let mut t = hours_text(h).replace(" h", " hours");
+        if let Some(c) = game.hours_category {
+            t = format!("{t}, {}", c.label().to_lowercase());
+        }
+        facts.push(("Your time", t));
+    }
+    if game.status != Status::Finished
+        && let Some(h) = typical_hours(&game)
+    {
+        facts.push(("Typical", format!("about {}", hours_text(h).replace(" h", " hours"))));
+    }
+    if game.status != Status::Wishlist {
+        let names: Vec<String> = game.owned_on.iter().filter_map(|p| platforms.tag(*p)).map(|t| everyday_name(&t.platform)).collect();
+        if !names.is_empty() {
+            facts.push(("Have it on", names.join(", ")));
+        }
+    }
+    if let Some(y) = game.release_year {
+        facts.push(("Released", y.to_string()));
+    }
+    if game.completed_100 {
+        facts.push(("Complete", "100%".to_string()));
+    }
+    if game.is_dlc
+        && let Some(base) = game.parent_id.and_then(|p| db.get(p).ok().flatten())
+    {
+        facts.push(("DLC for", base.title));
+    }
+
+    let can_start = matches!(game.status, Status::Backlog | Status::Paused | Status::Wishlist);
+    let can_finish = game.status == Status::Playing;
+    let moves = game.rating.is_some() && same.len() > 1;
+    let at = within.unwrap_or(0);
+    let title = game.title.clone();
+    let start = move |_| {
+        state.write(state.db().place_in_status(id, Status::Playing, None));
+        state.notify(format!("Now playing {title}"));
+        close_game(state, id);
+    };
+    let nudge = move |delta: i64| state.write(state.db().nudge_rank(id, delta));
+    let back_class = if can_start || can_finish { "btn lg" } else { "btn lg pri" };
+
+    rsx! {
+        div {
+            class: "ov",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "{game.title}",
+            style: "background: radial-gradient(60% 70% at 32% 50%, {color}59, transparent), #0f0e11",
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    close_game(state, id);
+                }
+            },
+            div { class: "sheet game-sheet",
+                BigBox { game: game.clone(), height: 440.0, kind }
+                div { class: "game-col",
+                    div { class: "big-score",
+                        match game.rating {
+                            Some(r) => rsx! { Rating { rating: r, display, star: 48 } },
+                            None => rsx! {
+                                span { class: "big-status",
+                                    if game.status == Status::Finished { "Not rated yet" } else { "{game.status.label()}" }
+                                }
+                            },
+                        }
+                    }
+                    h2 { class: "game-title", "{game.title}" }
+                    if !rank_line.is_empty() {
+                        p { class: "soft game-rank", "{rank_line}" }
+                    }
+                    if !facts.is_empty() {
+                        dl { class: "facts",
+                            for (k, v) in facts {
+                                dt { class: "soft", "{k}" }
+                                dd { "{v}" }
+                            }
+                        }
+                    }
+                    if !game.thoughts.trim().is_empty() {
+                        p { class: "thoughts", "{game.thoughts}" }
+                    }
+                    div { class: "row",
+                        if can_start {
+                            button { class: "btn lg pri", onmounted: |e| async move { let _ = e.set_focus(true).await; }, onclick: start, "Start playing" }
+                        }
+                        if can_finish {
+                            button {
+                                class: "btn lg pri",
+                                onmounted: |e| async move { let _ = e.set_focus(true).await; },
+                                onclick: move |_| {
+                                    state.selected.set(None);
+                                    state.modal.set(Some(Modal::Finish(id)));
+                                },
+                                "Finished"
+                            }
+                        }
+                        button {
+                            class: back_class,
+                            onmounted: move |e| async move {
+                                if !can_start && !can_finish {
+                                    let _ = e.set_focus(true).await;
+                                }
+                            },
+                            onclick: move |_| close_game(state, id),
+                            "Put it back"
+                        }
+                        button { class: "btn lg", onclick: move |_| editing.set(true), "Edit" }
+                        if moves {
+                            button { class: if at == 0 { "btn lg off" } else { "btn lg" }, disabled: at == 0, onclick: move |_| nudge(-1), "Move up" }
+                            button {
+                                class: if at + 1 >= same.len() { "btn lg off" } else { "btn lg" },
+                                disabled: at + 1 >= same.len(),
+                                onclick: move |_| nudge(1),
+                                "Move down"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A row of pills where one (or none) is chosen.
+fn pills<T: Copy + PartialEq + 'static>(name: &str, options: Vec<(T, String)>, current: impl Fn(T) -> bool, square: bool, mut pick: impl FnMut(T) + Copy + 'static) -> Element {
+    rsx! {
+        div { class: "row", role: "group", "aria-label": "{name}",
+            for (value, label) in options {
+                {
+                    let on = current(value);
+                    let class = match (square, on) {
+                        (true, true) => "btn sq on",
+                        (true, false) => "btn sq",
+                        (false, true) => "btn on",
+                        (false, false) => "btn",
+                    };
+                    rsx! {
+                        button { class, "aria-pressed": if on { "true" } else { "false" }, onclick: move |_| pick(value), "{label}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
+    let mut state = use_context::<AppState>();
+    let id = game.id;
+    // An editable copy, written to the database on Save.
+    let mut draft = use_signal(|| game.clone());
+    let mut confirm_delete = use_signal(|| false);
+    let mut fetching = use_signal(|| false);
+    let display = state.rating_display();
+    let platforms = state.platforms();
+    let g = draft();
+    let kind = if g.status == Status::Finished { SpineHours::Mine } else { SpineHours::Typical };
+    let color = color_of(&g);
     let base_games: Vec<Game> = state
-        .check(db.all())
+        .check(state.db().all())
         .unwrap_or_default()
         .into_iter()
-        .filter(|g| !g.is_dlc && g.id != id)
+        .filter(|b| !b.is_dlc && b.id != id)
         .collect();
 
-    // Helper so each field's handler stays one line.
-    let mut edit = move |change: &dyn Fn(&mut Game)| {
-        if let Some(g) = draft.write().as_mut() {
-            change(g);
-        }
-    };
-
     let save = move |_| {
-        if let Some(game) = draft()
-            && state.check(state.db().update(&game)).is_some()
-        {
-            draft.set(state.check(state.db().get(id)).flatten());
+        if state.check(state.db().update(&draft())).is_some() {
             state.notify("Saved");
             state.refresh();
+            on_done.call(());
         }
     };
-
     let delete = move |_| {
         if !confirm_delete() {
             confirm_delete.set(true);
             return;
         }
         if state.check(state.db().delete(id)).is_some() {
-            state.notify("Deleted");
+            state.notify(format!("Deleted {}", draft().title));
             state.selected.set(None);
             state.refresh();
         }
     };
-
     let refresh_estimate = move |_| {
-        let Some(igdb_id) = draft().and_then(|g| g.igdb_id) else { return };
+        let Some(igdb_id) = draft().igdb_id else { return };
         let creds = state.credentials();
         fetching.set(true);
         spawn(async move {
@@ -76,15 +332,13 @@ pub fn GameDetail(id: i64) -> Element {
                 Ok(ttb) => {
                     let ttb = ttb.unwrap_or_default();
                     state.check(state.db().set_time_to_beat(id, ttb.hastily, ttb.normally, ttb.completely));
-                    if let Some(g) = draft.write().as_mut() {
-                        g.ttb_hastily = ttb.hastily;
-                        g.ttb_normally = ttb.normally;
-                        g.ttb_completely = ttb.completely;
-                    }
+                    let mut d = draft.write();
+                    d.ttb_hastily = ttb.hastily;
+                    d.ttb_normally = ttb.normally;
+                    d.ttb_completely = ttb.completely;
                     if ttb == Default::default() {
-                        state.notify("The catalog has no time-to-beat data for this game yet");
+                        state.notify("The catalog has no typical times for this game yet");
                     }
-                    state.refresh();
                 }
                 Err(message) => state.error(message),
             }
@@ -92,213 +346,201 @@ pub fn GameDetail(id: i64) -> Element {
         });
     };
 
-    let nudge = move |delta: i64| state.write(state.db().nudge_rank(id, delta));
-
-    let typical: Vec<String> = [("rushed", game.ttb_hastily), ("normal", game.ttb_normally), ("completionist", game.ttb_completely)]
+    let typical: Vec<String> = [("rushed", g.ttb_hastily), ("normal", g.ttb_normally), ("completionist", g.ttb_completely)]
         .into_iter()
-        .filter_map(|(label, s)| s.map(|s| format!("{label} {}", format_duration(s))))
+        .filter_map(|(label, s)| s.map(|s| format!("{label} {}", hours_text(s as f64 / 3600.0))))
         .collect();
-    // Platforms offered as chips: the user's own, plus any already on the game.
-    let platform_chips: Vec<_> = platforms
+
+    let mut scores: Vec<(Option<i64>, String)> = vec![(None, "None".to_string())];
+    scores.extend((1..=10).map(|n| {
+        let label = match display {
+            RatingDisplay::OutOfTen => n.to_string(),
+            RatingDisplay::Stars => format_rating(n, display).replace(" stars", "").replace(" star", ""),
+        };
+        (Some(n), label)
+    }));
+    let statuses: Vec<(Status, String)> = Status::ALL.into_iter().map(|s| (s, s.label().to_string())).collect();
+    let owned = g.owned_on.clone();
+    let plats: Vec<(i64, String)> = platforms
         .list
         .iter()
-        .filter(|t| !t.platform.used_to_own || game.owned_on.contains(&t.platform.igdb_id))
-        .cloned()
+        .filter(|t| !t.platform.used_to_own || owned.contains(&t.platform.igdb_id))
+        .map(|t| (t.platform.igdb_id, everyday_name(&t.platform)))
         .collect();
+    let runs: Vec<(HoursCategory, String)> = HoursCategory::ALL.into_iter().map(|c| (c, c.label().to_string())).collect();
+    let current_rating = g.rating;
+    let current_status = g.status;
+    let current_run = g.hours_category;
 
     rsx! {
-        aside { class: "detail", "aria-label": "Game details",
-            div { class: "detail-header",
-                Cover { game: game.clone() }
-                div { class: "detail-heading",
-                    div { class: "detail-title-row",
+        div {
+            class: "ov",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Edit {g.title}",
+            style: "background: radial-gradient(60% 70% at 32% 50%, {color}59, transparent), #0f0e11",
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    e.stop_propagation();
+                    on_done.call(());
+                }
+            },
+            div { class: "sheet game-sheet",
+                BigBox { game: g.clone(), height: 440.0, kind }
+                div { class: "game-col edit-col",
+                    label { class: "f", "Title"
                         input {
-                            class: "title-input",
-                            "aria-label": "Title",
-                            value: "{game.title}",
-                            oninput: move |e| edit(&|g| g.title = e.value()),
+                            value: "{g.title}",
+                            onmounted: |e| async move { let _ = e.set_focus(true).await; },
+                            oninput: move |e| draft.write().title = e.value(),
                         }
-                        button { class: "close", "aria-label": "Close", onclick: move |_| state.selected.set(None), "×" }
                     }
-                    if let Some(year) = game.release_year {
-                        span { class: "hint", "{year}" }
+                    div { class: "f", "Score",
+                        {pills("Score", scores, move |v| v == current_rating, true, move |v| draft.write().rating = v)}
                     }
-                    if let Some((score, overall, within, count)) = position {
-                        div { class: "inline",
-                            span { class: "score-pill", style: "background: {score_color(score)}", super::Rating { rating: score, display, star: 15 } }
-                            span { class: "small-text", "#{overall} overall · {within} of {count}" }
+                    div { class: "f", "Status",
+                        {pills("Status", statuses, move |v| v == current_status, false, move |v| draft.write().status = v)}
+                    }
+                    if !plats.is_empty() {
+                        div { class: "f", "I have it on",
+                            {pills("I have it on", plats, move |v| owned.contains(&v), false, move |v| {
+                                let mut d = draft.write();
+                                if let Some(i) = d.owned_on.iter().position(|x| *x == v) {
+                                    d.owned_on.remove(i);
+                                } else {
+                                    d.owned_on.push(v);
+                                }
+                            })}
                         }
-                        if count > 1 {
-                            div { class: "inline",
-                                button { class: "small", disabled: within <= 1, onclick: move |_| nudge(-1), "Up" }
-                                button { class: "small", disabled: within >= count, onclick: move |_| nudge(1), "Down" }
+                    }
+                    div { class: "trio",
+                        label { class: "f", "Hours"
+                            input {
+                                r#type: "number",
+                                min: "0",
+                                step: "0.5",
+                                placeholder: "Optional",
+                                value: g.hours.map(|h| h.to_string()).unwrap_or_default(),
+                                // On change, not every keystroke, so typing "1." isn't cleared.
+                                onchange: move |e| draft.write().hours = e.value().trim().parse::<f64>().ok().filter(|h| *h >= 0.0),
+                            }
+                        }
+                        label { class: "f", "Started"
+                            input { r#type: "date", value: g.start_date.clone().unwrap_or_default(), oninput: move |e| draft.write().start_date = Some(e.value()) }
+                        }
+                        label { class: "f", "Finished"
+                            input { r#type: "date", value: g.end_date.clone().unwrap_or_default(), oninput: move |e| draft.write().end_date = Some(e.value()) }
+                        }
+                    }
+                    div { class: "f", "Run type",
+                        {pills("Run type", runs, move |v| Some(v) == current_run, false, move |v| {
+                            let mut d = draft.write();
+                            d.hours_category = if d.hours_category == Some(v) { None } else { Some(v) };
+                        })}
+                    }
+                    div { class: "row soft typical",
+                        if typical.is_empty() {
+                            span { "No typical times yet" }
+                        } else {
+                            span { "Typical: {typical.join(\", \")}" }
+                        }
+                        if g.igdb_id.is_some() {
+                            button { class: "btn", disabled: fetching(), onclick: refresh_estimate,
+                                if fetching() { "Fetching…" } else { "Refresh" }
                             }
                         }
                     }
-                }
-            }
-
-            div { class: "two-col",
-                label { class: "field",
-                    span { "Status" }
-                    select {
-                        onchange: move |e| {
-                            let status = Status::parse(&e.value()).unwrap_or(Status::Backlog);
-                            edit(&|g| g.status = status);
-                        },
-                        for status in Status::ALL {
-                            option { value: status.as_str(), selected: game.status == status, "{status.label()}" }
-                        }
+                    ColorPicker { game: g.clone(), on_pick: move |c: String| draft.write().cover_color = Some(c) }
+                    label { class: "f", "Thoughts"
+                        textarea { rows: "3", placeholder: "Optional", value: "{g.thoughts}", oninput: move |e| draft.write().thoughts = e.value() }
                     }
-                }
-                label { class: "field",
-                    span { "Score" }
-                    select {
-                        onchange: move |e| {
-                            let rating = e.value().parse::<i64>().ok();
-                            edit(&|g| g.rating = rating);
-                        },
-                        option { value: "", selected: game.rating.is_none(), "Not rated" }
-                        for score in (1..=10).rev() {
-                            option { value: "{score}", selected: game.rating == Some(score), "{format_rating(score, display)}" }
-                        }
-                    }
-                }
-            }
-
-            div { class: "field",
-                span { "I have it on" }
-                div { class: "inline",
-                    if platform_chips.is_empty() {
-                        span { class: "hint", "Pick your platforms in Settings first." }
-                    }
-                    for tag in platform_chips {
+                    div { class: "row",
                         button {
-                            key: "{tag.platform.igdb_id}",
-                            class: if game.owned_on.contains(&tag.platform.igdb_id) { "chip on" } else { "chip" },
-                            onclick: move |_| {
-                                let pid = tag.platform.igdb_id;
-                                edit(&|g| {
-                                    if let Some(i) = g.owned_on.iter().position(|x| *x == pid) {
-                                        g.owned_on.remove(i);
-                                    } else {
-                                        g.owned_on.push(pid);
-                                    }
-                                });
-                            },
-                            "{tag.platform.name}"
+                            class: if g.completed_100 { "btn on" } else { "btn" },
+                            "aria-pressed": if g.completed_100 { "true" } else { "false" },
+                            onclick: move |_| { let v = !draft().completed_100; draft.write().completed_100 = v; },
+                            "100% complete"
+                        }
+                        button {
+                            class: if g.is_dlc { "btn on" } else { "btn" },
+                            "aria-pressed": if g.is_dlc { "true" } else { "false" },
+                            onclick: move |_| { let v = !draft().is_dlc; draft.write().is_dlc = v; },
+                            "This is DLC"
                         }
                     }
-                }
-            }
-
-            label { class: "checkbox",
-                input { r#type: "checkbox", checked: game.completed_100, onchange: move |e| edit(&|g| g.completed_100 = e.checked()) }
-                " Completed 100%"
-                span { class: "hint", " (badge shows everywhere)" }
-            }
-
-            section { class: "run-box",
-                div { class: "run-box-head",
-                    span { class: "strong", "Your run" }
-                    span { class: "hint", "All optional" }
-                }
-                div { class: "two-col",
-                    label { class: "field",
-                        span { "Hours" }
-                        input {
-                            r#type: "number",
-                            min: "0",
-                            step: "0.5",
-                            value: game.hours.map(|h| h.to_string()).unwrap_or_default(),
-                            // On change, not on every keystroke, so typing "1." isn't cleared.
-                            onchange: move |e| {
-                                let hours = e.value().trim().parse::<f64>().ok();
-                                edit(&|g| g.hours = hours);
-                            },
-                        }
-                    }
-                    label { class: "field",
-                        span { "Run type" }
-                        select {
-                            onchange: move |e| {
-                                let category = HoursCategory::parse(&e.value());
-                                edit(&|g| g.hours_category = category);
-                            },
-                            option { value: "", selected: game.hours_category.is_none(), "—" }
-                            for category in HoursCategory::ALL {
-                                option { value: category.as_str(), selected: game.hours_category == Some(category), "{category.label()}" }
+                    if g.is_dlc {
+                        label { class: "f", "Base game"
+                            select {
+                                onchange: move |e| draft.write().parent_id = e.value().parse::<i64>().ok(),
+                                option { value: "", selected: g.parent_id.is_none(), "Pick the base game" }
+                                for base in base_games {
+                                    option { value: "{base.id}", selected: g.parent_id == Some(base.id), "{base.title}" }
+                                }
                             }
                         }
                     }
-                    label { class: "field",
-                        span { "Started" }
-                        input {
-                            r#type: "date",
-                            value: game.start_date.clone().unwrap_or_default(),
-                            oninput: move |e| edit(&|g| g.start_date = Some(e.value())),
-                        }
-                    }
-                    label { class: "field",
-                        span { "Finished" }
-                        input {
-                            r#type: "date",
-                            value: game.end_date.clone().unwrap_or_default(),
-                            oninput: move |e| edit(&|g| g.end_date = Some(e.value())),
+                    div { class: "row", style: "margin-top: 6px",
+                        button { class: "btn pri lg", onclick: save, "Save" }
+                        button { class: "btn lg", onclick: move |_| on_done.call(()), "Cancel" }
+                        span { class: "fill" }
+                        button { class: "btn bad", onclick: delete,
+                            if confirm_delete() { "Press again to delete" } else { "Delete" }
                         }
                     }
                 }
-                div { class: "inline",
-                    if typical.is_empty() {
-                        span { class: "hint", "No typical time to beat" }
-                    } else {
-                        span { class: "hint", "Typical: {typical.join(\" · \")}" }
-                    }
-                    if game.igdb_id.is_some() {
-                        button { class: "small", disabled: fetching(), onclick: refresh_estimate,
-                            if fetching() { "Fetching…" } else { "Refresh" }
-                        }
-                    }
-                }
-            }
-
-            label { class: "field",
-                span { "Thoughts" }
-                textarea {
-                    rows: "4",
-                    placeholder: "Optional",
-                    value: "{game.thoughts}",
-                    oninput: move |e| edit(&|g| g.thoughts = e.value()),
-                }
-            }
-
-            div { class: "field",
-                label { class: "checkbox",
-                    input { r#type: "checkbox", checked: game.is_dlc, onchange: move |e| edit(&|g| g.is_dlc = e.checked()) }
-                    " This is DLC"
-                }
-                if game.is_dlc {
-                    select {
-                        "aria-label": "Base game",
-                        onchange: move |e| {
-                            let parent = e.value().parse::<i64>().ok();
-                            edit(&|g| g.parent_id = parent);
-                        },
-                        option { value: "", selected: game.parent_id.is_none(), "Base game…" }
-                        for base in base_games {
-                            option { value: "{base.id}", selected: game.parent_id == Some(base.id), "{base.title}" }
-                        }
-                    }
-                }
-            }
-
-            div { class: "spacer-v" }
-            div { class: "detail-actions",
-                button { class: "danger", onclick: delete,
-                    if confirm_delete() { "Click again to delete" } else { "Delete" }
-                }
-                button { class: "primary", onclick: save, "Save" }
             }
         }
+    }
+}
+
+/// "Box color, from the cover": the other colors the cover offers. Kept on
+/// its own so it's easy to take out. Hidden when the cover offers only one.
+#[component]
+fn ColorPicker(game: Game, on_pick: EventHandler<String>) -> Element {
+    let state = use_context::<AppState>();
+    let url = game.cover_url.clone();
+    let choices = use_memo(move || {
+        let cache = covers::cache_dir(&state.config.peek().data_folder());
+        url.as_deref().map(|u| covers::color_choices(u, &cache)).unwrap_or_default()
+    });
+    let choices = choices();
+    if choices.len() < 2 {
+        return rsx! {};
+    }
+    let current = color_of(&game);
+    rsx! {
+        div { class: "f", "Box color, from the cover",
+            div { class: "row", role: "group", "aria-label": "Box color", style: "gap: 12px",
+                for (n, c) in choices.into_iter().enumerate() {
+                    {
+                        let on = c == current;
+                        let ring = if on { "0 0 0 3px #0f0e11, 0 0 0 6px #fff" } else { "inset 0 0 0 1.5px #ffffff3d" };
+                        let say = if n == 0 { "Color 1, picked by the app".to_string() } else { format!("Color {}", n + 1) };
+                        let pick = c.clone();
+                        rsx! {
+                            button {
+                                key: "{c}",
+                                class: "swatch",
+                                "aria-label": "{say}",
+                                "aria-pressed": if on { "true" } else { "false" },
+                                style: "background: {c}; box-shadow: {ring}",
+                                onclick: move |_| on_pick.call(pick.clone()),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinals() {
+        let got: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 103].into_iter().map(ordinal).collect();
+        assert_eq!(got, ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "103rd"]);
     }
 }

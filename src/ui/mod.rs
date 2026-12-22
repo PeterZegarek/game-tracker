@@ -35,6 +35,14 @@ fn styles() -> &'static str {
     &STYLES
 }
 
+const TILT_JS: &str = "if (!window.__tilt) { window.__tilt = true; document.addEventListener('mousemove', (e) => {
+  const ov = e.target.closest && e.target.closest('.ov'); if (!ov) return;
+  const b = ov.querySelector('.big'); if (!b || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const r = ov.getBoundingClientRect();
+  b.style.setProperty('--ry', (30 - ((e.clientX - r.left) / r.width - 0.3) * 50).toFixed(1) + 'deg');
+  b.style.setProperty('--rx', (((e.clientY - r.top) / r.height - 0.5) * -14).toFixed(1) + 'deg');
+}); }";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum View {
     Rankings,
@@ -255,6 +263,9 @@ pub fn App() -> Element {
             state.modal.set(Some(Modal::Platforms));
         }
         state.fill_colors();
+        // The big box on a game's page turns with the mouse. Done in the page
+        // so mouse moves don't go through Rust.
+        document::eval(TILT_JS);
         // DEBUG-TEMP
         if let Ok(js) = std::env::var("GT_DEBUG_JS") {
             spawn(async move {

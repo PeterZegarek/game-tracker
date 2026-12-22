@@ -1,106 +1,78 @@
-//! Backlog & lists: the other statuses as shelves. The backlog keeps its
-//! priority order; drag a game onto another shelf to change its status.
+//! Backlog & lists: the same cabinet, with a shelf per status. The backlog
+//! keeps its priority order (next up on the left). Drag a game to another
+//! shelf to change its status, or onto now playing to start it.
 
 use dioxus::prelude::*;
 
-use super::cover::Cover;
-use super::{AppState, Modal, Platforms, format_duration};
+use super::cabinet::{Cabinet, HoursSwitch, NowPlaying, Shelf, ShelfKey, Sizes, SpineHours, count_text, total_hours_text};
+use super::AppState;
 use crate::db::{Game, Status};
+use crate::platforms::everyday_name;
 
 #[component]
 pub fn ListsView() -> Element {
-    let mut state = use_context::<AppState>();
+    let state = use_context::<AppState>();
     let _ = (state.revision)();
     let db = state.db();
     let platforms = state.platforms();
+    let hours_on = !state.config.read().hide_hours;
+    let sizes = Sizes::new((state.case_width)());
+    let playing = state.check(db.by_status(Status::Playing)).unwrap_or_default();
+
     let shelves = [
-        (Status::Playing, "Drag a game here to start it."),
-        (Status::Backlog, "Owned. Drag to set what's next. ~ is the typical time to beat."),
-        (Status::Wishlist, "Not owned yet."),
-        (Status::Paused, "Started, on hold."),
-        (Status::Dropped, "Not finishing."),
+        (Status::Backlog, 270.0, "Next up is on the left"),
+        (Status::Wishlist, 196.0, "Not owned yet"),
+        (Status::Paused, 196.0, "Started, on hold"),
+        (Status::Dropped, 196.0, "Not finishing"),
     ];
 
-    rsx! {
-        section { class: "page-header",
-            h1 { "Backlog & lists" }
-            span { class: "hint", "Drag a game onto another shelf to change its status." }
-            div { class: "spacer" }
-            button { class: "primary", onclick: move |_| state.modal.set(Some(Modal::Add)), "+ Add game" }
-        }
-        div { class: "shelves",
-            for (status, hint) in shelves {
-                Shelf {
-                    key: "{status}",
-                    status,
-                    hint,
-                    games: state.check(db.by_status(status)).unwrap_or_default(),
-                    platforms: platforms.clone(),
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn Shelf(status: Status, hint: &'static str, games: Vec<Game>, platforms: Platforms) -> Element {
-    let state = use_context::<AppState>();
-    let mut over = use_signal(|| false);
-    let ranked = status == Status::Backlog;
-
-    let drop_before = move |target: i64| {
-        if let Some(dragged) = (state.dragging)() {
-            state.write(state.db().place_in_status(dragged, status, Some(target)));
+    let place = move |status: Status, (id, before): (i64, Option<i64>)| {
+        let old = state.db().get(id).ok().flatten();
+        state.write(state.db().place_in_status(id, status, before));
+        if let Some(old) = old
+            && old.status != status
+        {
+            state.notify(format!("{} moved to {}", old.title, status.label()));
         }
     };
 
+    // Platform tab on each cover: the first platform it's owned on.
+    let tag_of = |g: &Game| g.owned_on.iter().find_map(|p| platforms.tag(*p)).map(|t| (g.id, everyday_name(&t.platform)));
+
     rsx! {
-        section {
-            class: if over() { "shelf drop-target" } else { "shelf" },
-            ondragover: move |e: DragEvent| {
-                e.prevent_default();
-                over.set(true);
-            },
-            ondragleave: move |_| over.set(false),
-            ondrop: move |e: DragEvent| {
-                e.prevent_default();
-                over.set(false);
-                let mut state = state;
-                if let Some(dragged) = (state.dragging)() {
-                    state.write(state.db().place_in_status(dragged, status, None));
-                }
-                state.dragging.set(None);
-            },
-            div { class: "shelf-label",
-                span { class: "shelf-name", "{status.label()}" }
-                span { class: "hint", "{hint}" }
-            }
-            div { class: "shelf-games",
-                if games.is_empty() {
-                    span { class: "hint", "Nothing here" }
-                }
-                for (i, game) in games.into_iter().enumerate() {
-                    Cover {
-                        key: "{game.id}",
-                        caption: caption(&game, status),
-                        rank: ranked.then_some(i + 1),
-                        show_platform: true,
-                        platforms: platforms.clone(),
-                        on_drop_before: drop_before,
-                        game,
+        h1 { class: "vh", "Backlog and lists" }
+        NowPlaying { games: playing, sizes, accepts_drop: true, tools: rsx! { HoursSwitch {} } }
+        Cabinet {
+            for (status, base, hint) in shelves {
+                {
+                    let games = state.check(db.by_status(status)).unwrap_or_default();
+                    let mut info = count_text(games.len());
+                    let typical: f64 = games.iter().filter_map(|g| SpineHours::Typical.of(g)).sum();
+                    if status == Status::Backlog && hours_on && typical > 0.0 {
+                        info = format!("{info}, about {}", total_hours_text(typical));
+                    }
+                    let tags: Vec<(i64, String)> = games.iter().filter_map(tag_of).collect();
+                    rsx! {
+                        Shelf {
+                            key: "{status}",
+                            shelf: ShelfKey::Status(status),
+                            games,
+                            base_height: base,
+                            sizes,
+                            label: rsx! { "{status.label()}" },
+                            small_label: true,
+                            info,
+                            hint: hint.to_string(),
+                            kind: SpineHours::Typical,
+                            hours_on,
+                            tags,
+                            want: status == Status::Wishlist,
+                            bright: status == Status::Backlog,
+                            on_drop: move |drop| place(status, drop),
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-fn caption(game: &Game, status: Status) -> String {
-    match status {
-        Status::Backlog => game.ttb_normally.map(|s| format!("~{}", format_duration(s))).unwrap_or_default(),
-        Status::Paused => chrono::NaiveDateTime::parse_from_str(&game.updated_at, "%Y-%m-%d %H:%M:%S")
-            .map(|d| format!("since {}", d.format("%b")))
-            .unwrap_or_default(),
-        _ => game.release_year.map(|y| y.to_string()).unwrap_or_default(),
     }
 }
