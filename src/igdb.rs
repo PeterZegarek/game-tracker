@@ -75,14 +75,15 @@ async fn access_token(creds: &Credentials) -> Result<String, String> {
         ])
         .send()
         .await
-        .map_err(|e| format!("Could not reach Twitch: {e}"))?;
+        // without_url: the token URL carries the client secret, which must not end up on screen.
+        .map_err(|e| format!("Could not reach Twitch: {}", e.without_url()))?;
     if !response.status().is_success() {
         return Err(format!(
             "Twitch rejected the IGDB credentials ({}). Check the client id and secret in Settings.",
             response.status()
         ));
     }
-    let body: TokenResponse = response.json().await.map_err(|e| e.to_string())?;
+    let body: TokenResponse = response.json().await.map_err(|e| e.without_url().to_string())?;
 
     // Renew a minute early so a token never expires mid-request.
     let lifetime = Duration::from_secs(body.expires_in.saturating_sub(60));
@@ -108,7 +109,7 @@ async fn post<T: for<'de> Deserialize<'de>>(
         .body(query)
         .send()
         .await
-        .map_err(|e| format!("Could not reach IGDB: {e}"))?;
+        .map_err(|e| format!("Could not reach IGDB: {}", e.without_url()))?;
     let status = response.status();
     if status.as_u16() == 401 {
         *TOKEN.lock().unwrap() = None; // Force a fresh token next time.
@@ -120,7 +121,7 @@ async fn post<T: for<'de> Deserialize<'de>>(
     response
         .json()
         .await
-        .map_err(|e| format!("Unexpected IGDB response: {e}"))
+        .map_err(|e| format!("Unexpected IGDB response: {}", e.without_url()))
 }
 
 pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>, String> {

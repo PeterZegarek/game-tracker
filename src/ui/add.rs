@@ -37,20 +37,43 @@ pub fn AddGame() -> Element {
     let platforms = state.platforms();
     let mut close = move || state.modal.set(None);
 
-    let mut run_search = move || {
+    // Searches as you type: waits for a short pause, and drops answers that
+    // arrive after a newer search started. One search is one IGDB request,
+    // so this stays well under IGDB's 4 requests a second.
+    let mut generation = use_signal(|| 0u64);
+    let mut run_search = move |delay_ms: u64| {
+        *generation.write() += 1;
+        let mine = generation();
         let text = query().trim().to_string();
-        if text.is_empty() || searching() {
-            return;
-        }
-        let creds = state.credentials();
-        searching.set(true);
         spawn(async move {
-            match igdb::search(&creds, &text).await {
-                Ok(found) => results.set(found),
-                Err(message) => state.error(message),
+            if delay_ms > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+            }
+            if generation() != mine {
+                return; // typed again since
+            }
+            if text.chars().count() < 2 {
+                results.set(Vec::new());
+                searching.set(false);
+                searched.set(false);
+                return;
+            }
+            searching.set(true);
+            let found = igdb::search(&state.credentials(), &text).await;
+            if generation() != mine {
+                return;
             }
             searching.set(false);
-            searched.set(true);
+            match found {
+                Ok(found) => {
+                    results.set(found);
+                    searched.set(true);
+                }
+                Err(message) => {
+                    searched.set(false);
+                    state.error(message);
+                }
+            }
         });
     };
 
@@ -115,15 +138,18 @@ pub fn AddGame() -> Element {
                         class: "dialog-search",
                         onsubmit: move |e| {
                             e.prevent_default();
-                            run_search();
+                            run_search(0);
                         },
                         {super::icon_search()}
                         input {
                             "aria-label": "Search the catalog",
-                            placeholder: "Search the catalog by title, then press Enter",
+                            placeholder: "Search the catalog by title",
                             autofocus: true,
                             value: "{query}",
-                            oninput: move |e| query.set(e.value()),
+                            oninput: move |e| {
+                                query.set(e.value());
+                                run_search(350);
+                            },
                         }
                         if searching() {
                             span { class: "hint", "Searching…" }
