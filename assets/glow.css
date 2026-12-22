@@ -215,3 +215,5 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .share-side h2 { font-size: 38px; line-height: 1.08; margin: 0; }
 .share-side p { font-size: 17px; line-height: 1.5; margin: 14px 0 26px; }
 .share-more { margin-top: 14px; }
+.behind { display: contents; }
+.ov:focus { outline: none; }

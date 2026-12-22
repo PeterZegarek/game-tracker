@@ -35,7 +35,10 @@ fn long_date(date: &str) -> String {
 pub fn close_game(mut state: AppState, id: i64) {
     state.selected.set(None);
     document::eval(&format!(
-        "requestAnimationFrame(() => document.querySelector('[data-box=\"{id}\"]')?.focus({{ preventScroll: true }}))"
+        // Retried briefly: the page behind stays inert until the view is gone.
+        "(function f(n) {{ const b = document.querySelector('[data-box=\"{id}\"]'); \
+         if (b && !b.closest('[inert]')) {{ b.focus({{ preventScroll: true }}); if (document.activeElement === b) return; }} \
+         if (n > 0) setTimeout(() => f(n - 1), 30); }})(30)"
     ));
 }
 
@@ -184,6 +187,7 @@ pub fn GameDetail(id: i64) -> Element {
     rsx! {
         div {
             class: "ov",
+            tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "{game.title}",
@@ -375,6 +379,7 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
     rsx! {
         div {
             class: "ov",
+            tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "Edit {g.title}",

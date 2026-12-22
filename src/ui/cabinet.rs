@@ -286,7 +286,7 @@ pub fn GameBox(
             class: common_class,
             style,
             "aria-label": "{label}",
-            title: "{game.title}",
+            title: if spot.front && game.cover_url.is_some() { None } else { Some(game.title.clone()) },
             draggable: if draggable { "true" } else { "false" },
             "data-box": "{id}",
             onclick: move |_| match on_pick {
@@ -557,7 +557,8 @@ pub fn NowPlaying(
     let height = sizes.playing_height();
     let aim = accepts_drop && (state.drop_at)().is_some_and(|d| d.shelf == ShelfKey::Playing) && (state.dragging)().is_some();
     let class = if aim { "np aim" } else { "np" };
-    let few = games.len() < 3;
+    let has_backlog = state.db().by_status(Status::Backlog).is_ok_and(|b| !b.is_empty());
+    let few = games.len() < 3 && has_backlog;
 
     rsx! {
         section {

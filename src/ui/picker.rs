@@ -67,6 +67,7 @@ pub fn PlatformPicker() -> Element {
     rsx! {
         div {
             class: "ov",
+            tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "Choose your platforms",

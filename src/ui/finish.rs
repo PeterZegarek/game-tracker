@@ -96,6 +96,7 @@ pub fn FinishGame(id: i64) -> Element {
     rsx! {
         div {
             class: "ov",
+            tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "Finished {game.title}",

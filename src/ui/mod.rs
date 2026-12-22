@@ -42,6 +42,17 @@ const TILT_JS: &str = "if (!window.__tilt) { window.__tilt = true; document.addE
   b.style.setProperty('--rx', (((e.clientY - r.top) / r.height - 0.5) * -14).toFixed(1) + 'deg');
 }); }";
 
+/// Esc closes the top full-page view even when focus has fallen out of it,
+/// such as when the focused Move up button turns disabled. Focus goes back
+/// into the view and the key is handed to it.
+const ESCAPE_JS: &str = "if (!window.__esc) { window.__esc = true; document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const all = document.querySelectorAll('.ov'); const ov = all[all.length - 1];
+  if (!ov || ov.contains(e.target)) return;
+  ov.focus({ preventScroll: true });
+  ov.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+}); }";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum View {
     Rankings,
@@ -265,31 +276,25 @@ pub fn App() -> Element {
         // The big box on a game's page turns with the mouse. Done in the page
         // so mouse moves don't go through Rust.
         document::eval(TILT_JS);
-        // DEBUG-TEMP
-        if let Ok(js) = std::env::var("GT_DEBUG_JS") {
-            spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                for part in js.split("@@") {
-                    let v = document::eval(part).join::<String>().await;
-                    eprintln!("DEBUG {v:?}");
-                    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-                }
-            });
-        }
+        document::eval(ESCAPE_JS);
     });
 
     let view = (state.view)();
     let selected = (state.selected)();
     let modal = (state.modal)();
+    let covered = selected.is_some() || modal.is_some();
 
     rsx! {
         style { {styles()} }
         div { class: "page",
-            TopBar {}
-            match view {
-                View::Rankings => rsx! { home::HomeView {} },
-                View::Lists => rsx! { lists::ListsView {} },
-                View::Settings => rsx! { settings::SettingsView {} },
+            // The page behind a full-page view can't be reached with Tab.
+            div { class: "behind", inert: if covered { Some("true") } else { None },
+                TopBar {}
+                match view {
+                    View::Rankings => rsx! { home::HomeView {} },
+                    View::Lists => rsx! { lists::ListsView {} },
+                    View::Settings => rsx! { settings::SettingsView {} },
+                }
             }
             if let Some(id) = selected {
                 detail::GameDetail { key: "{id}", id }

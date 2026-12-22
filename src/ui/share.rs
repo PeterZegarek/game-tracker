@@ -92,6 +92,7 @@ pub fn ShareImage() -> Element {
     rsx! {
         dialog {
             class: "ov share-ov",
+            tabindex: "-1",
             open: true,
             "aria-label": "Share your rankings",
             onkeydown: move |e| {

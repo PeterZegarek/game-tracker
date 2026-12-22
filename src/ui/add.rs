@@ -91,6 +91,9 @@ pub fn AddGame() -> Element {
             owned_on.set(native.into_iter().collect());
             if wishlist_only {
                 status.set(Status::Wishlist);
+            } else if *status.peek() == Status::Wishlist {
+                // An earlier pick could only be wishlisted; this one can be played.
+                status.set(Status::Backlog);
             }
             pending.set(Some(Pending { game, choices: runs, wishlist_only }));
         }
@@ -136,6 +139,7 @@ pub fn AddGame() -> Element {
     let typed = query().trim().to_string();
     let count = match rows.len() {
         0 if searching() => "Searching…".to_string(),
+        0 if searched() => "No results".to_string(),
         0 => "No results yet".to_string(),
         1 => "1 result".to_string(),
         n => format!("{n} results"),
@@ -151,6 +155,8 @@ pub fn AddGame() -> Element {
         "Searching the catalog needs your IGDB keys, which you add in Settings. You can still add a game by hand below.".to_string()
     } else if typed.chars().count() < 2 {
         "Type a title and the boxes show up here.".to_string()
+    } else if searched() && hidden > 0 {
+        "Nothing on your platforms.".to_string()
     } else if searched() {
         format!("Nothing found for \u{201c}{typed}\u{201d}.")
     } else {
@@ -167,6 +173,7 @@ pub fn AddGame() -> Element {
     rsx! {
         div {
             class: "ov",
+            tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "Find or add a game",
