@@ -34,6 +34,11 @@ impl Sizes {
         (base * self.z).round()
     }
 
+    /// Fixed sizes, for the shelf shown while finishing a game.
+    pub fn fixed(inner: f64, pad: f64, gap: f64) -> Sizes {
+        Sizes { z: 1.0, pad, gap, room: inner - 2.0 * pad + gap }
+    }
+
     pub fn playing_height(&self) -> f64 {
         (168.0 * self.z).round().max(132.0)
     }
@@ -149,6 +154,8 @@ pub enum ShelfKey {
     Unrated,
     Status(Status),
     Playing,
+    /// The shelf shown while finishing a game.
+    Finishing,
 }
 
 /// Where a dragged game would land: on `shelf`, before the `n`-th of the
@@ -331,6 +338,14 @@ pub fn Shelf(
     bright: Option<bool>,
     /// Shown on an empty shelf, for the very first run.
     empty: Option<Element>,
+    /// While finishing: the game being placed always faces out and is
+    /// lifted, the others are dimmed, and clicking one means "before it".
+    placing: Option<i64>,
+    on_pick: Option<EventHandler<i64>>,
+    /// Keeps the edge lit, as if something were being dragged here.
+    aim: Option<bool>,
+    /// Replaces the row's padding and height.
+    line_style: Option<String>,
     on_drop: EventHandler<(i64, Option<i64>)>,
 ) -> Element {
     let mut state = use_context::<AppState>();
@@ -359,7 +374,7 @@ pub fn Shelf(
     let items: Vec<Item> = places
         .iter()
         .map(|p| match p {
-            Place::Game(i) => Item { hours: hours_of(&games[*i]), keep_front: false },
+            Place::Game(i) => Item { hours: hours_of(&games[*i]), keep_front: placing == Some(games[*i].id) },
             Place::Gap => Item { hours: drag_hours, keep_front: true },
         })
         .collect();
@@ -398,6 +413,7 @@ pub fn Shelf(
         ShelfKey::Unrated => "Finished, not rated".to_string(),
         ShelfKey::Status(s) => s.label().to_string(),
         ShelfKey::Playing => "Now playing".to_string(),
+        ShelfKey::Finishing => "Where it goes".to_string(),
     };
 
     let mut boards = Vec::new();
@@ -442,7 +458,7 @@ pub fn Shelf(
 
     rsx! {
         section {
-            class: if target.is_some() { "aim" } else { "" },
+            class: if target.is_some() || aim.unwrap_or(false) { "aim" } else { "" },
             "aria-label": "{name}",
             ondragover: move |e: DragEvent| {
                 if (state.dragging)().is_none() {
@@ -459,7 +475,7 @@ pub fn Shelf(
                     div { class: "gl", "aria-hidden": "true", style: "{glow}" }
                     div {
                         class: "line",
-                        style: "padding: {top}px {right}px 0 {sizes.pad}px; min-height: {min}px",
+                        style: line_style.clone().unwrap_or_else(|| format!("padding: {top}px {right}px 0 {}px; min-height: {min}px", sizes.pad)),
                         if r == 0 && games.is_empty() && target.is_none() {
                             if let Some(empty) = &empty {
                                 {empty}
@@ -482,9 +498,12 @@ pub fn Shelf(
                                     let g = games[*i].clone();
                                     let tag = tags.as_ref().and_then(|t| t.iter().find(|(id, _)| *id == g.id).map(|(_, name)| name.clone()));
                                     let margin = if spot.front { sizes.gap } else { shelf::SIDE_GAP };
+                                    let extra = placing.map(|p| if p == g.id { "up".to_string() } else { "rest".to_string() });
                                     rsx! {
                                         GameBox {
                                             key: "{g.id}",
+                                            extra,
+                                            on_pick,
                                             hours: items[spot.index].hours,
                                             game: g,
                                             height,

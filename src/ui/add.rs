@@ -3,10 +3,12 @@
 
 use dioxus::prelude::*;
 
-use super::cover::PlatformChip;
-use super::{AppState, Platforms};
-use crate::db::{NewGame, Status};
+use super::AppState;
+use super::cabinet::{GameBox, SpineHours};
+use crate::db::{Game, NewGame, Status};
 use crate::igdb::{self, SearchResult};
+use crate::platforms::everyday_name;
+use crate::shelf::Spot;
 
 /// What is about to be added, from a search result or typed by hand.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,9 +35,9 @@ pub fn AddGame() -> Element {
 
     let has_credentials = state.config.read().has_igdb_credentials();
     let _ = (state.revision)();
-    let in_library = state.check(state.db().igdb_ids()).unwrap_or_default();
     let platforms = state.platforms();
     let mut close = move || state.modal.set(None);
+    let _ = &mut close;
 
     // Searches as you type: waits for a short pause, and drops answers that
     // arrive after a newer search started. One search is one IGDB request,
@@ -79,9 +81,9 @@ pub fn AddGame() -> Element {
 
     // Picks a result: works out which of your platforms can run it and
     // pre-selects the game's own platform when you have it.
-    let mut select = {
-        let platforms = platforms.clone();
-        move |game: NewGame| {
+    let select = use_callback(move |game: NewGame| {
+        let platforms = state.platforms();
+        {
             let runs: Vec<i64> = platforms.can_run(&game.catalog_platforms).iter().map(|t| t.platform.igdb_id).collect();
             let wishlist_only = runs.is_empty() && !platforms.list.is_empty();
             // Manual entries have no native platform, so nothing is pre-selected.
@@ -92,7 +94,7 @@ pub fn AddGame() -> Element {
             }
             pending.set(Some(Pending { game, choices: runs, wishlist_only }));
         }
-    };
+    });
 
     let add = move |_| {
         let Some(p) = pending() else { return };
@@ -103,6 +105,7 @@ pub fn AddGame() -> Element {
         state.notify(format!("Added {} to {}", game.title, st.label()));
         pending.set(None);
         state.refresh();
+        state.fill_colors();
         // Fetch the typical time to beat in the background.
         if let Some(igdb_id) = game.igdb_id {
             let creds = state.credentials();
@@ -125,211 +128,259 @@ pub fn AddGame() -> Element {
         })
         .collect();
     rows.sort_by_key(|(_, playable)| !*playable);
-    let hidden = if show_all() { 0 } else { rows.iter().filter(|(_, p)| !p).count() };
+    let hidden = rows.iter().filter(|(_, p)| !p).count();
     if !show_all() {
         rows.retain(|(_, p)| *p);
     }
+    let picked = pending().and_then(|p| p.game.igdb_id);
+    let typed = query().trim().to_string();
+    let count = match rows.len() {
+        0 if searching() => "Searching…".to_string(),
+        0 => "No results yet".to_string(),
+        1 => "1 result".to_string(),
+        n => format!("{n} results"),
+    };
+    let all_text = if show_all() {
+        "Only show my platforms".to_string()
+    } else if hidden > 0 {
+        format!("Show {hidden} more on other platforms")
+    } else {
+        "Show all platforms".to_string()
+    };
+    let empty_text = if !has_credentials {
+        "Searching the catalog needs your IGDB keys, which you add in Settings. You can still add a game by hand below.".to_string()
+    } else if typed.chars().count() < 2 {
+        "Type a title and the boxes show up here.".to_string()
+    } else if searched() {
+        format!("Nothing found for \u{201c}{typed}\u{201d}.")
+    } else {
+        String::new()
+    };
+    let library = state.check(state.db().all()).unwrap_or_default();
+    let add_by_hand = move |title: String| {
+        let title = title.trim().to_string();
+        if !title.is_empty() {
+            select.call(NewGame { title, ..Default::default() });
+        }
+    };
 
     rsx! {
-        div { class: "backdrop", onclick: move |_| close(),
-            section { class: "dialog add", role: "dialog", "aria-label": "Add a game", onclick: move |e| e.stop_propagation(),
-                if has_credentials {
-                    form {
-                        class: "dialog-search",
-                        onsubmit: move |e| {
-                            e.prevent_default();
-                            run_search(0);
-                        },
-                        {super::icon_search()}
+        div {
+            class: "ov",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Find or add a game",
+            style: "background: #0f0e11",
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    close();
+                }
+            },
+            div { class: "sheet add-sheet",
+                div { class: "add-search",
+                    label { class: "add-field",
+                        span { class: "add-icon", {super::icon_search()} }
                         input {
-                            "aria-label": "Search the catalog",
-                            placeholder: "Search the catalog by title",
-                            autofocus: true,
+                            "aria-label": "Search for a game",
+                            placeholder: "Search by title",
+                            disabled: !has_credentials,
                             value: "{query}",
+                            onmounted: |e| async move { let _ = e.set_focus(true).await; },
                             oninput: move |e| {
                                 query.set(e.value());
+                                pending.set(None);
                                 run_search(350);
                             },
+                            onkeydown: move |e: KeyboardEvent| {
+                                if e.key() == Key::Enter {
+                                    run_search(0);
+                                }
+                            },
                         }
-                        if searching() {
-                            span { class: "hint", "Searching…" }
-                        }
-                        label { class: "checkbox hint",
-                            input { r#type: "checkbox", checked: show_all(), onchange: move |e| show_all.set(e.checked()) }
-                            " Show all platforms"
-                        }
-                        button { r#type: "button", class: "close", "aria-label": "Close", onclick: move |_| close(), "×" }
                     }
-                } else {
-                    div { class: "dialog-search",
-                        span { class: "grow", "Catalog search needs your IGDB keys in Settings. You can still add games by hand below." }
-                        button { r#type: "button", class: "close", "aria-label": "Close", onclick: move |_| close(), "×" }
-                    }
+                    button { class: "btn add-close", onclick: move |_| close(), "Close" }
                 }
-
-                div { class: "results",
-                    if searched() && rows.is_empty() {
-                        p { class: "hint pad", "No matches you can play. Try another title, tick “Show all platforms”, or add it by hand." }
-                    }
-                    for (result, playable) in rows {
-                        ResultRow {
-                            key: "{result.igdb_id}",
-                            result: result.clone(),
-                            playable,
-                            in_library: in_library.contains(&result.igdb_id),
-                            selected: pending().is_some_and(|p| p.game.igdb_id == Some(result.igdb_id)),
-                            platforms: platforms.clone(),
-                            on_select: select.clone(),
+                div { class: "mini-cab add-cab",
+                    div { class: "add-results",
+                        if rows.is_empty() {
+                            p { class: "add-empty", "{empty_text}" }
+                        }
+                        for (result, playable) in rows {
+                            {
+                                let ids: Vec<i64> = result.platforms.iter().map(|(id, _)| *id).collect();
+                                let owned = library.iter().find(|g| g.igdb_id == Some(result.igdb_id)).map(|g| g.id);
+                                let runs = platforms.can_run(&ids);
+                                let mut note = Vec::new();
+                                if let Some(y) = result.release_year {
+                                    note.push(y.to_string());
+                                }
+                                if owned.is_some() {
+                                    note.push("on your shelves".to_string());
+                                } else if let Some(t) = runs.first() {
+                                    note.push(format!("plays on {}", everyday_name(&t.platform).replace(' ', "\u{a0}")));
+                                } else if !platforms.list.is_empty() {
+                                    note.push("not on your platforms".to_string());
+                                }
+                                let note = note.join(", ");
+                                let new_game = NewGame {
+                                    igdb_id: Some(result.igdb_id),
+                                    title: result.title.clone(),
+                                    cover_url: result.cover_url.clone(),
+                                    release_year: result.release_year,
+                                    owned_on: Vec::new(),
+                                    catalog_platforms: ids,
+                                };
+                                // A stand-in so the result can be drawn as a box. The
+                                // real color comes once it's added.
+                                let shown = Game {
+                                    id: -result.igdb_id,
+                                    igdb_id: Some(result.igdb_id),
+                                    title: result.title.clone(),
+                                    cover_url: result.cover_url.clone(),
+                                    release_year: result.release_year,
+                                    ..blank_game()
+                                };
+                                let extra = picked.map(|p| if p == result.igdb_id { "up".to_string() } else { "rest".to_string() });
+                                let _ = playable;
+                                rsx! {
+                                    div { key: "{result.igdb_id}", class: "add-item",
+                                        div { class: "add-stand",
+                                            GameBox {
+                                                game: shown,
+                                                height: 176.0,
+                                                spot: Spot { index: 0, front: true, flip: false },
+                                                kind: SpineHours::Mine,
+                                                margin: 0.0,
+                                                extra,
+                                                on_pick: move |_| {
+                                                    if let Some(id) = owned {
+                                                        state.modal.set(None);
+                                                        state.selected.set(Some(id));
+                                                    } else if picked == Some(new_game.igdb_id.unwrap_or_default()) {
+                                                        pending.set(None);
+                                                    } else {
+                                                        select.call(new_game.clone());
+                                                    }
+                                                },
+                                            }
+                                        }
+                                        div { class: "add-name", "{result.title}" }
+                                        div { class: "soft add-note", "{note}" }
+                                    }
+                                }
+                            }
                         }
                     }
-                    if hidden > 0 {
-                        p { class: "hint pad", "{hidden} more on platforms you don't have. Tick “Show all platforms” to see them." }
+                    div { class: "slab add-slab",
+                        span { "{count}" }
+                        if has_credentials {
+                            button { class: "btn plain", "aria-pressed": "{show_all()}", onclick: move |_| show_all.toggle(), "{all_text}" }
+                        }
                     }
                 }
 
                 if let Some(p) = pending() {
-                    div { class: "add-panel",
-                        span { class: "strong", "Adding: {p.game.title}" }
-                        div { class: "inline",
-                            span { class: "hint label-col", "Add to" }
-                            for st in Status::ALL {
-                                button {
-                                    class: if status() == st { "chip on" } else { "chip" },
-                                    disabled: p.wishlist_only && st != Status::Wishlist,
-                                    onclick: move |_| status.set(st),
-                                    "{st.label()}"
-                                }
-                            }
-                        }
-                        if status() != Status::Wishlist && !p.choices.is_empty() {
-                            div { class: "inline",
-                                span { class: "hint label-col", "I own it on" }
-                                for pid in p.choices.clone() {
-                                    if let Some(tag) = platforms.tag(pid) {
-                                        button {
-                                            key: "{pid}",
-                                            class: if owned_on().contains(&pid) { "chip on" } else { "chip" },
-                                            onclick: move |_| {
-                                                let mut list = owned_on();
-                                                if let Some(i) = list.iter().position(|x| *x == pid) {
-                                                    list.remove(i);
-                                                } else {
-                                                    list.push(pid);
-                                                }
-                                                owned_on.set(list);
-                                            },
-                                            "{tag.platform.name}"
-                                        }
+                    section { class: "add-pick",
+                        h2 { style: "font-size: 28px", "{p.game.title}" }
+                        div { class: "f", "Put it in",
+                            div { class: "row", role: "group", "aria-label": "Put it in",
+                                for st in Status::ALL.into_iter().filter(|st| !p.wishlist_only || *st == Status::Wishlist) {
+                                    button {
+                                        class: if status() == st { "btn on" } else { "btn" },
+                                        "aria-pressed": if status() == st { "true" } else { "false" },
+                                        onclick: move |_| status.set(st),
+                                        "{st.label()}"
                                     }
                                 }
                             }
                         }
                         if p.wishlist_only {
-                            span { class: "hint", "None of your platforms run this, so it can only go on the wishlist." }
+                            p { class: "soft", "None of your platforms run this, so it goes on the wishlist." }
                         }
-                        div { class: "dialog-actions end",
-                            button { class: "link", onclick: move |_| pending.set(None), "Cancel" }
-                            button { class: "primary", onclick: add, "Add to {status().label().to_lowercase()}" }
+                        if status() != Status::Wishlist && !p.choices.is_empty() {
+                            div { class: "f", "I own it on",
+                                div { class: "row", role: "group", "aria-label": "I own it on",
+                                    for pid in p.choices.clone() {
+                                        if let Some(tag) = platforms.tag(pid) {
+                                            button {
+                                                key: "{pid}",
+                                                class: if owned_on().contains(&pid) { "btn on" } else { "btn" },
+                                                "aria-pressed": if owned_on().contains(&pid) { "true" } else { "false" },
+                                                onclick: move |_| {
+                                                    let mut list = owned_on();
+                                                    if let Some(i) = list.iter().position(|x| *x == pid) {
+                                                        list.remove(i);
+                                                    } else {
+                                                        list.push(pid);
+                                                    }
+                                                    owned_on.set(list);
+                                                },
+                                                "{everyday_name(&tag.platform)}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "row", style: "margin-top: 4px",
+                            button { class: "btn pri lg", onclick: add, "Add to {status().label().to_lowercase()}" }
+                            button { class: "btn plain lg", onclick: move |_| pending.set(None), "Cancel" }
                         }
                     }
-                }
-
-                form {
-                    class: "manual",
-                    onsubmit: move |e| {
-                        e.prevent_default();
-                        let title = manual_title().trim().to_string();
-                        if title.is_empty() {
-                            return;
+                } else {
+                    div { class: "row add-hand",
+                        span { class: "soft", "Not in the catalog?" }
+                        if typed.chars().count() >= 2 {
+                            button { class: "btn", onclick: move |_| add_by_hand(query()), "Add \u{201c}{typed}\u{201d} by hand" }
+                        } else {
+                            input {
+                                class: "add-hand-input",
+                                "aria-label": "Title to add by hand",
+                                placeholder: "Title",
+                                value: "{manual_title}",
+                                oninput: move |e| manual_title.set(e.value()),
+                                onkeydown: move |e: KeyboardEvent| {
+                                    if e.key() == Key::Enter {
+                                        add_by_hand(manual_title());
+                                    }
+                                },
+                            }
+                            button { class: "btn", onclick: move |_| add_by_hand(manual_title()), "Add by hand" }
                         }
-                        select(NewGame { title, ..Default::default() });
-                        manual_title.set(String::new());
-                    },
-                    span { class: "hint", "Not in the catalog? Add it by hand:" }
-                    input {
-                        "aria-label": "Title to add by hand",
-                        placeholder: "Title",
-                        value: "{manual_title}",
-                        oninput: move |e| manual_title.set(e.value()),
                     }
-                    button { r#type: "submit", "Use this title" }
                 }
             }
         }
     }
 }
 
-#[component]
-fn ResultRow(
-    result: SearchResult,
-    playable: bool,
-    in_library: bool,
-    selected: bool,
-    platforms: Platforms,
-    on_select: EventHandler<NewGame>,
-) -> Element {
-    let ids: Vec<i64> = result.platforms.iter().map(|(id, _)| *id).collect();
-    let runs = platforms.can_run(&ids);
-    let note = if platforms.list.is_empty() {
-        String::new()
-    } else if runs.is_empty() {
-        "Not on your platforms · wishlist only".to_string()
-    } else if runs.len() == 1 {
-        format!("Plays on your {}", runs[0].platform.name)
-    } else {
-        format!("Plays on {} of your platforms", runs.len())
-    };
-    // Your platforms in their colors, then the rest in grey.
-    let mut chips: Vec<(String, String, bool)> = Vec::new();
-    for (id, label) in &result.platforms {
-        match platforms.tag(*id) {
-            Some(tag) => chips.insert(0, (tag.platform.abbreviation.clone(), tag.color.to_string(), false)),
-            None => chips.push((label.clone(), "#5D6170".to_string(), true)),
-        }
-    }
-    chips.truncate(6);
-    let class = match (selected, playable) {
-        (true, _) => "result selected",
-        (false, false) => "result dim",
-        _ => "result",
-    };
-    let new_game = NewGame {
-        igdb_id: Some(result.igdb_id),
-        title: result.title.clone(),
-        cover_url: result.cover_url.clone(),
-        release_year: result.release_year,
+/// An empty game, for drawing search results as boxes.
+fn blank_game() -> Game {
+    Game {
+        id: 0,
+        igdb_id: None,
+        title: String::new(),
+        cover_url: None,
+        release_year: None,
         owned_on: Vec::new(),
-        catalog_platforms: ids,
-    };
-
-    rsx! {
-        div { class,
-            div {
-                class: "cover small",
-                style: result.cover_url.as_ref().map(|u| format!("background-image: url('{u}')")).unwrap_or_default(),
-            }
-            div { class: "grow",
-                div { class: "strong",
-                    "{result.title}"
-                    if let Some(year) = result.release_year {
-                        span { class: "hint", " {year}" }
-                    }
-                }
-                div { class: "inline tight",
-                    for (label, color, dim) in chips {
-                        PlatformChip { label, color, dim }
-                    }
-                    span { class: "hint", "{note}" }
-                }
-            }
-            if in_library {
-                span { class: "hint", "In library" }
-            } else {
-                button { class: if selected { "small on" } else { "small" }, onclick: move |_| on_select.call(new_game.clone()),
-                    if playable { "Add" } else { "Wishlist" }
-                }
-            }
-        }
+        catalog_platforms: Vec::new(),
+        status: Status::Wishlist,
+        backlog_pos: None,
+        rating: None,
+        rank_in_score: None,
+        hours: None,
+        hours_category: None,
+        thoughts: String::new(),
+        start_date: None,
+        end_date: None,
+        completed_100: false,
+        is_dlc: false,
+        parent_id: None,
+        ttb_hastily: None,
+        ttb_normally: None,
+        ttb_completely: None,
+        created_at: String::new(),
+        updated_at: String::new(),
+        cover_color: None,
     }
 }
-

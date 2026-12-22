@@ -1,10 +1,13 @@
-//! "I finished it": pick a score, see where it lands among that score's
-//! games (last by default), and optionally add hours, thoughts and dates.
+//! "You finished": pick a score and the box lands last on that real shelf.
+//! Drag it along the shelf, click a neighbor to go before it, or use Move up
+//! and Move down. Hours, thoughts, dates and 100% wait behind pills.
 
 use dioxus::prelude::*;
 
-use super::cover::Cover;
-use super::{AppState, format_duration, format_rating, today};
+use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, score_label, typical_hours};
+use super::detail::close_game;
+use super::{AppState, format_rating, today};
+use crate::config::RatingDisplay;
 use crate::db::{Game, HoursCategory, Status};
 
 #[component]
@@ -22,7 +25,11 @@ pub fn FinishGame(id: i64) -> Element {
         return rsx! {};
     };
     let display = state.rating_display();
-    let mut close = move || state.modal.set(None);
+    let hours_on = !state.config.read().hide_hours;
+    let mut close = move || {
+        state.modal.set(None);
+        close_game(state, id);
+    };
 
     // The other games with the chosen score, in rank order.
     let others: Vec<Game> = match score() {
@@ -35,19 +42,21 @@ pub fn FinishGame(id: i64) -> Element {
         None => Vec::new(),
     };
     let index = position().unwrap_or(others.len()).min(others.len());
-    // The row as it will look: the other games with this one (None) at `index`.
-    let mut placement: Vec<Option<Game>> = others.iter().cloned().map(Some).collect();
-    placement.insert(index, None);
-    let place_label = match score() {
-        Some(s) => format!("{}, {} of {} among the {}s", format_rating(s, display), index + 1, others.len() + 1, s),
-        None => String::new(),
+    let placed = Game { status: Status::Finished, rating: score(), ..game.clone() };
+    let mut row = others.clone();
+    row.insert(index, placed);
+    let place_text = match score() {
+        Some(_) if others.is_empty() => "First one on this shelf".to_string(),
+        Some(_) => format!("{} of {} on this shelf", index + 1, others.len() + 1),
+        None => "Pick a score and it goes on that shelf".to_string(),
     };
+    let other_ids: Vec<i64> = others.iter().map(|g| g.id).collect();
+    let pick_ids = other_ids.clone();
 
-    let mut edit = move |change: &dyn Fn(&mut Game)| {
-        if let Some(g) = draft.write().as_mut() {
-            change(g);
-        }
-    };
+    // Sizes from the mockup: 180px boxes on a shelf as wide as the sheet.
+    let window = (state.case_width)() + 64.0;
+    let inner = window.min(1120.0) - 2.0 * (window * 0.03).clamp(20.0, 44.0) - 60.0 + 72.0 - 14.0;
+    let sizes = Sizes::fixed(inner, 36.0, 14.0);
 
     let before = others.get(index).map(|g| g.id);
     let mut save = move |with_score: bool| {
@@ -64,151 +73,212 @@ pub fn FinishGame(id: i64) -> Element {
         if let Some(s) = game.rating {
             state.check(db.place_in_score(id, Some(s), before));
         }
-        state.notify(format!("Finished {}", game.title));
+        let display = state.rating_display();
+        state.notify(match game.rating {
+            Some(s) => format!("{} is on the {} shelf", game.title, format_rating(s, display)),
+            None => format!("{} is finished, not rated yet", game.title),
+        });
         state.modal.set(None);
+        state.view.set(super::View::Rankings);
         state.refresh();
     };
 
-    let started = game.start_date.clone().filter(|d| !d.is_empty());
-    let typical: Vec<String> = [("main", game.ttb_normally), ("completionist", game.ttb_completely)]
-        .into_iter()
-        .filter_map(|(l, s)| s.map(|s| format!("{} {l}", format_duration(s))))
-        .collect();
+    let typical = typical_hours(&game).map(|h| format!("Most people take about {}", hours_text(h)));
+    let color = color_of(&game);
+    let toggle = |on: bool| if on { "btn on" } else { "btn dash" };
+    let label = match score() {
+        Some(s) => score_label(s, display),
+        None => rsx! {},
+    };
+    let runs = HoursCategory::ALL;
+    let current_run = game.hours_category;
 
     rsx! {
-        div { class: "backdrop", onclick: move |_| close(),
-            section {
-                class: "dialog finish",
-                role: "dialog",
-                "aria-label": "Finished {game.title}",
-                onclick: move |e| e.stop_propagation(),
-                div { class: "dialog-head",
-                    Cover { game: game.clone(), small: true }
-                    div { class: "grow",
-                        span { class: "eyebrow", "Finished" }
-                        h1 { "{game.title}" }
-                        span { class: "hint",
-                            if let Some(start) = started {
-                                "Started {super::format_date(&start)} · "
-                            }
-                            "finish date is today unless you change it"
-                        }
-                    }
-                    button { class: "close", "aria-label": "Close", onclick: move |_| close(), "×" }
+        div {
+            class: "ov",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Finished {game.title}",
+            style: "background: radial-gradient(70% 60% at 50% 40%, {color}40, transparent), #0f0e11",
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    close();
                 }
-
-                div { class: "step",
-                    h2 { "1 · Score" }
-                    div { class: "score-buttons",
-                        for s in 1..=10 {
-                            button {
-                                class: if score() == Some(s) { "score-button on" } else { "score-button" },
-                                onclick: move |_| {
-                                    score.set(Some(s));
-                                    position.set(None);
-                                },
-                                super::Rating { rating: s, display, star: 10 }
-                            }
-                        }
+            },
+            div { class: "sheet",
+                div { class: "fin-head",
+                    div {
+                        p { class: "soft", style: "font-size: 17px; margin-bottom: 6px", "You finished" }
+                        h2 { class: "fin-title", "{game.title}" }
                     }
+                    button { class: "btn", onclick: move |_| close(), "Not yet" }
                 }
-
-                if let Some(s) = score() {
-                    div { class: "step",
-                        div { class: "inline",
-                            h2 { "2 · Where does it sit among your {s}s?" }
-                            span { class: "hint", "It starts last. Use the arrows to move it up." }
-                        }
-                        div { class: "placement",
-                            for item in placement.clone() {
-                                match item {
-                                    Some(other) => rsx! { Cover { key: "{other.id}", game: other, small: true } },
-                                    None => rsx! { div { key: "new-{id}", class: "placement-new", Cover { game: game.clone(), small: true } } },
-                                }
-                            }
-                        }
-                        div { class: "inline",
-                            button { class: "small", disabled: index == 0, onclick: move |_| position.set(Some(index.saturating_sub(1))), "← Up" }
-                            button { class: "small", disabled: index >= others.len(), onclick: move |_| position.set(Some(index + 1)), "Down →" }
-                            span { class: "hint", "Leave it and fix the order later on the wall." }
-                        }
-                    }
-                }
-
-                div { class: "step",
-                    div { class: "inline",
-                        h2 { if score().is_some() { "3 · Anything else?" } else { "2 · Anything else?" } }
-                        span { class: "hint", "Optional." }
-                    }
-                    div { class: "inline",
-                        button { class: if show_hours() { "chip on" } else { "chip dashed" }, onclick: move |_| show_hours.toggle(), "+ Hours and run type" }
-                        button { class: if show_thoughts() { "chip on" } else { "chip dashed" }, onclick: move |_| show_thoughts.toggle(), "+ Thoughts" }
-                        button { class: if show_dates() { "chip on" } else { "chip dashed" }, onclick: move |_| show_dates.toggle(), "+ Dates" }
+                div { class: "fin-scores", role: "group", "aria-label": "Score",
+                    for s in 1..=10 {
                         button {
-                            class: if game.completed_100 { "chip on" } else { "chip dashed" },
-                            onclick: move |_| edit(&|g| g.completed_100 = !g.completed_100),
-                            if game.completed_100 { "✓ 100% complete" } else { "100% complete" }
+                            class: if score() == Some(s) { "btn on" } else { "btn" },
+                            "aria-label": "{format_rating(s, display)}",
+                            "aria-pressed": if score() == Some(s) { "true" } else { "false" },
+                            onmounted: move |e| async move {
+                                if s == 1 {
+                                    let _ = e.set_focus(true).await;
+                                }
+                            },
+                            onclick: move |_| {
+                                score.set(Some(s));
+                                position.set(None);
+                            },
+                            if display == RatingDisplay::Stars {
+                                super::Rating { rating: s, display, star: 16 }
+                            } else {
+                                "{s}"
+                            }
                         }
                     }
-                    if show_hours() {
-                        div { class: "extras",
-                            label { class: "field",
-                                span { "Hours" }
-                                input {
-                                    r#type: "number", min: "0", step: "0.5",
-                                    value: game.hours.map(|h| h.to_string()).unwrap_or_default(),
-                                    // On change, not on every keystroke, so typing "1." isn't cleared.
-                            onchange: move |e| {
-                                        let hours = e.value().trim().parse::<f64>().ok();
-                                        edit(&|g| g.hours = hours);
-                                    },
-                                }
+                }
+                div { class: "mini-cab",
+                    Shelf {
+                        shelf: ShelfKey::Finishing,
+                        games: row,
+                        base_height: 180.0,
+                        sizes,
+                        label,
+                        info: place_text,
+                        kind: SpineHours::Mine,
+                        hours_on,
+                        placing: if score().is_some() { Some(id) } else { None },
+                        aim: true,
+                        line_style: "padding: 46px 24px 0 36px; min-height: 226px".to_string(),
+                        on_pick: move |picked: i64| {
+                            if let Some(n) = pick_ids.iter().position(|x| *x == picked) {
+                                position.set(Some(n));
                             }
-                            label { class: "field",
-                                span { "Run type" }
-                                select {
-                                    onchange: move |e| {
-                                        let c = HoursCategory::parse(&e.value());
-                                        edit(&|g| g.hours_category = c);
-                                    },
-                                    option { value: "", selected: game.hours_category.is_none(), "—" }
-                                    for c in HoursCategory::ALL {
-                                        option { value: c.as_str(), selected: game.hours_category == Some(c), "{c.label()}" }
+                        },
+                        on_drop: move |(dragged, before): (i64, Option<i64>)| {
+                            if dragged == id && score().is_some() {
+                                let n = before.and_then(|b| other_ids.iter().position(|x| *x == b)).unwrap_or(other_ids.len());
+                                position.set(Some(n));
+                            }
+                        },
+                    }
+                }
+                div { class: "row", style: "margin: 16px 0 30px",
+                    button {
+                        class: if score().is_some() && index > 0 { "btn" } else { "btn off" },
+                        disabled: score().is_none() || index == 0,
+                        onclick: move |_| position.set(Some(index.saturating_sub(1))),
+                        "Move up"
+                    }
+                    button {
+                        class: if score().is_some() && index < others.len() { "btn" } else { "btn off" },
+                        disabled: score().is_none() || index >= others.len(),
+                        onclick: move |_| position.set(Some(index + 1)),
+                        "Move down"
+                    }
+                    span { class: "soft", style: "font-size: 15px; margin-left: 8px", "It starts last. Drag it along the shelf, or leave it and sort it out later." }
+                }
+                div { class: "row",
+                    span { style: "font-weight: 800; font-size: 17px; margin-right: 6px", "Add if you like" }
+                    button { class: toggle(show_hours()), "aria-pressed": "{show_hours()}", onclick: move |_| show_hours.toggle(), "Hours" }
+                    button { class: toggle(show_thoughts()), "aria-pressed": "{show_thoughts()}", onclick: move |_| show_thoughts.toggle(), "Thoughts" }
+                    button { class: toggle(show_dates()), "aria-pressed": "{show_dates()}", onclick: move |_| show_dates.toggle(), "Dates" }
+                    button {
+                        class: toggle(game.completed_100),
+                        "aria-pressed": "{game.completed_100}",
+                        onclick: move |_| {
+                            if let Some(g) = draft.write().as_mut() {
+                                g.completed_100 = !g.completed_100;
+                            }
+                        },
+                        "100% complete"
+                    }
+                }
+                if show_hours() {
+                    div { class: "fin-hours",
+                        label { class: "f", style: "width: 150px", "Hours"
+                            input {
+                                r#type: "number",
+                                min: "0",
+                                step: "0.5",
+                                value: game.hours.map(|h| h.to_string()).unwrap_or_default(),
+                                onmounted: |e| async move { let _ = e.set_focus(true).await; },
+                                // On change, not every keystroke, so typing "1." isn't cleared.
+                                onchange: move |e| {
+                                    if let Some(g) = draft.write().as_mut() {
+                                        g.hours = e.value().trim().parse::<f64>().ok().filter(|h| *h >= 0.0);
+                                    }
+                                },
+                            }
+                        }
+                        div { class: "f", "Run type",
+                            div { class: "row", role: "group", "aria-label": "Run type",
+                                for c in runs {
+                                    button {
+                                        class: if current_run == Some(c) { "btn on" } else { "btn" },
+                                        "aria-pressed": if current_run == Some(c) { "true" } else { "false" },
+                                        onclick: move |_| {
+                                            if let Some(g) = draft.write().as_mut() {
+                                                g.hours_category = if g.hours_category == Some(c) { None } else { Some(c) };
+                                            }
+                                        },
+                                        "{c.label()}"
                                     }
                                 }
                             }
-                            if !typical.is_empty() {
-                                span { class: "hint align-end", "Typical: {typical.join(\", \")}" }
-                            }
+                        }
+                        if let Some(t) = &typical {
+                            span { class: "soft", style: "padding-bottom: 12px; font-size: 15px", "{t}" }
                         }
                     }
-                    if show_thoughts() {
+                }
+                if show_thoughts() {
+                    label { class: "f", style: "margin-top: 18px", "Thoughts"
                         textarea {
                             rows: "3",
                             placeholder: "What did you think?",
                             value: "{game.thoughts}",
-                            oninput: move |e| edit(&|g| g.thoughts = e.value()),
+                            oninput: move |e| {
+                                if let Some(g) = draft.write().as_mut() {
+                                    g.thoughts = e.value();
+                                }
+                            },
                         }
                     }
-                    if show_dates() {
-                        div { class: "extras",
-                            label { class: "field",
-                                span { "Started" }
-                                input { r#type: "date", value: game.start_date.clone().unwrap_or_default(), oninput: move |e| edit(&|g| g.start_date = Some(e.value())) }
+                }
+                if show_dates() {
+                    div { class: "row", style: "gap: 16px; margin-top: 18px; align-items: flex-start",
+                        label { class: "f", "Started"
+                            input {
+                                r#type: "date",
+                                value: game.start_date.clone().unwrap_or_default(),
+                                oninput: move |e| {
+                                    if let Some(g) = draft.write().as_mut() {
+                                        g.start_date = Some(e.value());
+                                    }
+                                },
                             }
-                            label { class: "field",
-                                span { "Finished" }
-                                input { r#type: "date", value: game.end_date.clone().unwrap_or_else(today), oninput: move |e| edit(&|g| g.end_date = Some(e.value())) }
+                        }
+                        label { class: "f", "Finished"
+                            input {
+                                r#type: "date",
+                                value: game.end_date.clone().filter(|d| !d.is_empty()).unwrap_or_else(today),
+                                oninput: move |e| {
+                                    if let Some(g) = draft.write().as_mut() {
+                                        g.end_date = Some(e.value());
+                                    }
+                                },
                             }
                         }
                     }
                 }
-
-                div { class: "dialog-actions",
-                    button { class: "link", onclick: move |_| save(false), "Save without a score" }
-                    button { class: "primary", disabled: score().is_none(), onclick: move |_| save(true),
-                        if score().is_some() { "Save · {place_label}" } else { "Pick a score" }
+                div { class: "row", style: "margin-top: 34px",
+                    button {
+                        class: if score().is_some() { "btn pri lg" } else { "btn pri lg off" },
+                        disabled: score().is_none(),
+                        onclick: move |_| save(true),
+                        if score().is_some() { "Put it on the shelf" } else { "Pick a score first" }
                     }
+                    button { class: "btn plain lg", onclick: move |_| save(false), "Save without a score" }
                 }
             }
         }
