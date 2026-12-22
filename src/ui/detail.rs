@@ -211,7 +211,8 @@ pub fn GameDetail(id: i64) -> Element {
                             min: "0",
                             step: "0.5",
                             value: game.hours.map(|h| h.to_string()).unwrap_or_default(),
-                            oninput: move |e| {
+                            // On change, not on every keystroke, so typing "1." isn't cleared.
+                            onchange: move |e| {
                                 let hours = e.value().trim().parse::<f64>().ok();
                                 edit(&|g| g.hours = hours);
                             },

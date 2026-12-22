@@ -403,19 +403,27 @@ impl Db {
         let old = self.get(game.id)?.ok_or("Game not found")?;
         let conn = self.connect()?;
 
-        let mut backlog_pos = game.backlog_pos;
+        // Sort positions always come from the database, not from `game`: an
+        // edit panel opened before a drag or Up/Down holds stale positions.
+        let mut backlog_pos = old.backlog_pos;
         if game.status == Status::Backlog
             && (old.status != Status::Backlog || backlog_pos.is_none())
         {
             backlog_pos = Some(next_position(&conn, SortColumn::Backlog, None)?);
         }
 
-        let mut rank_in_score = game.rank_in_score;
+        let mut rank_in_score = old.rank_in_score;
         if game.rating != old.rating || (game.rating.is_some() && rank_in_score.is_none()) {
             rank_in_score = match game.rating {
                 Some(score) => Some(next_position(&conn, SortColumn::RankInScore, Some(score))?),
                 None => None,
             };
+        }
+
+        // Starting a game stamps today's date unless one was already set.
+        let mut start_date = non_empty(&game.start_date).map(str::to_string);
+        if game.status == Status::Playing && old.status != Status::Playing && start_date.is_none() {
+            start_date = Some(chrono::Local::now().format("%Y-%m-%d").to_string());
         }
 
         conn.execute(
@@ -436,7 +444,7 @@ impl Db {
                 game.hours,
                 game.hours_category.map(HoursCategory::as_str),
                 game.thoughts,
-                non_empty(&game.start_date),
+                start_date,
                 non_empty(&game.end_date),
                 game.completed_100,
                 game.is_dlc,
@@ -630,7 +638,10 @@ impl Db {
 
     /// Replaces the database file with a backup, after saving a safety copy.
     pub fn restore_from(&self, backup: &Path, safety_copy: &Path) -> DbResult<()> {
-        Db::new(backup).all().map_err(|e| format!("That file isn't a Game Tracker backup: {e}"))?;
+        // Any schema version is fine (init() upgrades it); it just needs a games table.
+        Connection::open_with_flags(backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|c| c.query_row("SELECT COUNT(*) FROM games", [], |r| r.get::<_, i64>(0)))
+            .map_err(|_| "That file isn't a Game Tracker backup".to_string())?;
         if self.path.exists() {
             self.backup_to(safety_copy)?;
             std::fs::remove_file(&self.path).map_err(|e| e.to_string())?;
@@ -690,6 +701,41 @@ mod tests {
             ..Default::default()
         };
         db.insert(&game, status).unwrap()
+    }
+
+    #[test]
+    fn saving_a_stale_copy_keeps_the_new_order() {
+        let db = temp_db();
+        let a = add(&db, "A", Status::Finished);
+        let b = add(&db, "B", Status::Finished);
+        db.place_in_score(a, Some(9), None).unwrap();
+        db.place_in_score(b, Some(9), None).unwrap();
+        let stale = db.get(b).unwrap().unwrap(); // edit panel opened here
+        db.nudge_rank(b, -1).unwrap(); // then Up
+        db.update(&Game { thoughts: "great".into(), ..stale }).unwrap();
+        let order: Vec<i64> = db.ranked().unwrap().into_iter().map(|g| g.id).collect();
+        assert_eq!(order, [b, a]);
+    }
+
+    #[test]
+    fn starting_a_game_stamps_the_start_date() {
+        let db = temp_db();
+        let id = add(&db, "A", Status::Backlog);
+        db.place_in_status(id, Status::Playing, None).unwrap();
+        assert!(db.get(id).unwrap().unwrap().start_date.is_some());
+    }
+
+    #[test]
+    fn restore_accepts_an_old_schema_backup() {
+        let db = temp_db();
+        let old = Db::new(db.path().with_file_name("old.sqlite"));
+        let conn = old.connect().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1; INSERT INTO games (title, status) VALUES ('Old', 'backlog');").unwrap();
+        drop(conn);
+        db.restore_from(old.path(), &db.path().with_file_name("safety.sqlite")).unwrap();
+        assert_eq!(db.all().unwrap()[0].title, "Old");
+        assert!(db.my_platforms().unwrap().is_empty());
     }
 
     #[test]

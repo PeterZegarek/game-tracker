@@ -119,6 +119,12 @@ fn ScoreRow(score: i64, games: Vec<(usize, Game)>, total: usize) -> Element {
 fn UnratedTray(games: Vec<Game>) -> Element {
     let state = use_context::<AppState>();
     let mut over = use_signal(|| false);
+    // Dropping on a tile in the tray means the same as dropping on the tray.
+    let clear_score = move |_| {
+        if let Some(dragged) = (state.dragging)() {
+            state.write(state.db().place_in_score(dragged, None, None));
+        }
+    };
     rsx! {
         section {
             class: if over() { "tray drop-target" } else { "tray" },
@@ -142,7 +148,7 @@ fn UnratedTray(games: Vec<Game>) -> Element {
             }
             div { class: "score-games",
                 for game in games {
-                    Cover { key: "{game.id}", game, on_drop_before: move |_| {} }
+                    Cover { key: "{game.id}", game, on_drop_before: clear_score }
                 }
             }
         }

@@ -15,7 +15,15 @@ fn timestamp() -> String {
 fn output_path(data_folder: &Path, subfolder: &str, extension: &str) -> Result<PathBuf, String> {
     let dir = data_folder.join(subfolder);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(format!("games-{}.{extension}", timestamp())))
+    let stamp = timestamp();
+    let mut path = dir.join(format!("games-{stamp}.{extension}"));
+    // Two saves in the same second (say, Back up then closing the app) get -2, -3, ...
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("games-{stamp}-{n}.{extension}"));
+        n += 1;
+    }
+    Ok(path)
 }
 
 /// Writes a dated copy of the database to the backups folder.
@@ -70,7 +78,10 @@ pub fn export_csv(db: &Db, data_folder: &Path) -> Result<PathBuf, String> {
             .unwrap_or_else(|| format!("IGDB platform {id}"))
     };
     let path = output_path(data_folder, "exports", "csv")?;
-    let mut writer = csv::Writer::from_path(&path).map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    // A byte-order mark makes Excel read the file as UTF-8 (accents, ½, ★).
+    std::io::Write::write_all(&mut file, b"\xEF\xBB\xBF").map_err(|e| e.to_string())?;
+    let mut writer = csv::Writer::from_writer(file);
     for g in &games {
         writer
             .serialize(CsvRow {

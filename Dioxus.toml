@@ -1,0 +1,26 @@
+# Used by `dx bundle` to build the Windows installer (see README).
+[application]
+name = "Game Tracker"
+
+[bundle]
+identifier = "app.gametracker.desktop"
+publisher = "Game Tracker"
+short_description = "Track, rank and back up the games you play"
+category = "Game"
+icon = [
+    "assets/icons/32x32.png",
+    "assets/icons/128x128.png",
+    "assets/icons/128x128@2x.png",
+    "assets/icons/icon.png",
+    "assets/icons/icon.ico",
+]
+
+[bundle.windows]
+icon_path = "assets/icons/icon.ico"
+# Installs WebView2 if it's missing (it ships with Windows 10 and 11).
+webview_install_mode = { DownloadBootstrapper = { silent = true } }
+
+[bundle.windows.nsis]
+# Per-user install: no admin prompt, goes to %LOCALAPPDATA%.
+install_mode = "CurrentUser"
+installer_icon = "assets/icons/icon.ico"

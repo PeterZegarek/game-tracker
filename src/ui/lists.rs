@@ -14,6 +14,7 @@ pub fn ListsView() -> Element {
     let db = state.db();
     let platforms = state.platforms();
     let shelves = [
+        (Status::Playing, "Drag a game here to start it."),
         (Status::Backlog, "Owned. Drag to set what's next. ~ is the typical time to beat."),
         (Status::Wishlist, "Not owned yet."),
         (Status::Paused, "Started, on hold."),
