@@ -24,7 +24,7 @@ pub fn ShareImage() -> Element {
     use_hook(move || {
         let ranked = state.check(state.db().ranked()).unwrap_or_default();
         let display = state.rating_display();
-        let cache = share::cover_cache_dir(&state.config.read().data_folder());
+        let cache = crate::covers::cache_dir(&state.config.read().data_folder());
         spawn(async move {
             let covers = share::load_covers(&ranked, &cache).await;
             let date = chrono::Local::now().format("%b %-d, %Y").to_string();

@@ -75,6 +75,22 @@ pub fn builtin_by_id(id: i64) -> Option<&'static Builtin> {
     COMMON.iter().find(|b| b.igdb_id == id)
 }
 
+/// The name people use day to day: "PC", "Switch 2", "PlayStation 5".
+pub fn everyday_name(platform: &MyPlatform) -> String {
+    let name = match platform.igdb_id {
+        6 => "PC",
+        508 => "Switch 2",
+        130 => "Switch",
+        39 => "iPhone and iPad",
+        _ => "",
+    };
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    let name = platform.name.trim();
+    if name.is_empty() { platform.abbreviation.clone() } else { name.to_string() }
+}
+
 /// "130,6" -> [130, 6]
 pub fn parse_ids(text: &str) -> Vec<i64> {
     text.split(',').filter_map(|s| s.trim().parse().ok()).collect()

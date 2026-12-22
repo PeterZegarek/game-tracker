@@ -1,16 +1,18 @@
-//! Home: what you're playing, then every rated game as a wall of scores.
-//! Drag sideways within a row to break ties, onto another row to re-score,
-//! or onto the tray at the bottom to clear a score.
+//! Rankings: what you're playing on top, then a shelf per score, 10 to 1,
+//! and the finished games that have no score yet. Position on a shelf is the
+//! rank. Drag a box to another shelf to re-score it, or along its shelf to
+//! break a tie.
 
 use dioxus::prelude::*;
 
-use super::cover::Cover;
-use super::{AppState, Modal, View, format_date, format_duration, score_color};
+use super::cabinet::{Cabinet, HoursSwitch, NowPlaying, Shelf, ShelfKey, Sizes, SpineHours, count_text, score_height, score_label, total_hours_text};
+use super::{AppState, Modal, format_rating};
 use crate::db::{Game, Status};
+use crate::platforms::everyday_name;
 
 #[component]
 pub fn HomeView() -> Element {
-    let state = use_context::<AppState>();
+    let mut state = use_context::<AppState>();
     let _ = (state.revision)();
     let db = state.db();
     let playing = state.check(db.by_status(Status::Playing)).unwrap_or_default();
@@ -18,191 +20,115 @@ pub fn HomeView() -> Element {
     let unrated = state.check(db.unrated_finished()).unwrap_or_default();
     let platforms = state.platforms();
     let mut filter = use_signal(|| None::<i64>);
+    let display = state.rating_display();
+    let hours_on = !state.config.read().hide_hours;
+    let sizes = Sizes::new((state.case_width)());
+    let dragging = (state.dragging)().is_some();
 
     let shown = |g: &Game| filter().is_none_or(|id| g.owned_on.contains(&id));
-    // Overall rank, counted over every rated game so numbers don't jump when filtering.
-    let numbered: Vec<(usize, Game)> = ranked.into_iter().enumerate().map(|(i, g)| (i + 1, g)).collect();
-    let rated_count = numbered.len();
+    let rated_any = !ranked.is_empty();
 
-    rsx! {
-        section { class: "now-playing",
-            h2 { class: "eyebrow", "Now playing" }
-            div { class: "now-playing-row",
-                for game in playing {
-                    NowPlayingCard { key: "{game.id}", game }
+    let tools = rsx! {
+        if platforms.list.len() > 1 {
+            div { class: "row", role: "group", "aria-label": "Show games on",
+                button {
+                    class: if filter().is_none() { "btn on" } else { "btn" },
+                    "aria-pressed": if filter().is_none() { "true" } else { "false" },
+                    onclick: move |_| filter.set(None),
+                    "All"
                 }
-                StartSomething {}
-            }
-        }
-
-        section { class: "rankings-header",
-            h1 { "Rankings" }
-            span { class: "hint", "{rated_count} rated · drag sideways to break ties, onto another row to change the score" }
-            div { class: "spacer" }
-            if rated_count > 0 {
-                button { class: "small", onclick: move |_| { let mut state = state; state.modal.set(Some(Modal::Share)) }, "Share image" }
-            }
-            if platforms.list.len() > 1 {
-                div { class: "filter-chips", role: "group", "aria-label": "Platform filter",
-                    button { class: if filter().is_none() { "chip on" } else { "chip" }, onclick: move |_| filter.set(None), "All" }
-                    for tag in platforms.list.clone() {
-                        button {
-                            key: "{tag.platform.igdb_id}",
-                            class: if filter() == Some(tag.platform.igdb_id) { "chip on" } else { "chip" },
-                            onclick: move |_| filter.set(Some(tag.platform.igdb_id)),
-                            "{tag.platform.abbreviation}"
+                for tag in platforms.list.clone() {
+                    {
+                        let id = tag.platform.igdb_id;
+                        let on = filter() == Some(id);
+                        rsx! {
+                            button {
+                                key: "{id}",
+                                class: if on { "btn on" } else { "btn" },
+                                "aria-pressed": if on { "true" } else { "false" },
+                                onclick: move |_| filter.set(Some(id)),
+                                "{everyday_name(&tag.platform)}"
+                            }
                         }
                     }
                 }
             }
+            span { style: "width: 8px" }
         }
+        HoursSwitch {}
+        if rated_any {
+            button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Share)), "Share image" }
+        }
+    };
 
-        div { class: "wall",
+    let place = move |score: Option<i64>, (id, before): (i64, Option<i64>)| {
+        let old = state.db().get(id).ok().flatten();
+        state.write(state.db().place_in_score(id, score, before));
+        if let Some(old) = old
+            && (old.rating != score || old.status != Status::Finished)
+        {
+            let display = state.rating_display();
+            state.notify(match score {
+                Some(s) => format!("{} is now {}", old.title, format_rating(s, display)),
+                None => format!("{} has no score now", old.title),
+            });
+        }
+    };
+
+    let first_run = rsx! {
+        div { class: "first",
+            span { "Finish a game and it lands here" }
+            button { class: "btn pri", onclick: move |_| state.modal.set(Some(Modal::Add)), "Add a game" }
+        }
+    };
+
+    let unrated: Vec<Game> = unrated.into_iter().filter(|g| shown(g)).collect();
+
+    rsx! {
+        h1 { class: "vh", "Rankings" }
+        NowPlaying { games: playing, sizes, accepts_drop: false, tools }
+        Cabinet {
             for score in (1..=10).rev() {
-                ScoreRow {
-                    key: "{score}",
-                    score,
-                    games: numbered.iter().filter(|(_, g)| g.rating == Some(score) && shown(g)).cloned().collect::<Vec<_>>(),
-                    total: numbered.iter().filter(|(_, g)| g.rating == Some(score)).count(),
+                {
+                    let games: Vec<Game> = ranked.iter().filter(|g| g.rating == Some(score) && shown(g)).cloned().collect();
+                    let hours: f64 = games.iter().filter_map(|g| SpineHours::Mine.of(g)).sum();
+                    let mut info = count_text(games.len());
+                    if hours_on && hours > 0.0 {
+                        info = format!("{info}, {}", total_hours_text(hours));
+                    }
+                    rsx! {
+                        Shelf {
+                            key: "{score}",
+                            shelf: ShelfKey::Score(score),
+                            games,
+                            base_height: score_height(score),
+                            sizes,
+                            label: score_label(score, display),
+                            info,
+                            kind: SpineHours::Mine,
+                            hours_on,
+                            bright: score == 10,
+                            empty: if score == 10 && !rated_any { Some(first_run.clone()) } else { None },
+                            on_drop: move |drop| place(Some(score), drop),
+                        }
+                    }
                 }
             }
-            UnratedTray { games: unrated.into_iter().filter(|g| shown(g)).collect::<Vec<_>>() }
-        }
-    }
-}
-
-#[component]
-fn ScoreRow(score: i64, games: Vec<(usize, Game)>, total: usize) -> Element {
-    let state = use_context::<AppState>();
-    let mut over = use_signal(|| false);
-    let display = state.rating_display();
-    let is_empty = games.is_empty();
-    let label = if total == 1 { "1 game".to_string() } else { format!("{total} games") };
-
-    let drop_before = move |target: i64| {
-        if let Some(dragged) = (state.dragging)() {
-            state.write(state.db().place_in_score(dragged, Some(score), Some(target)));
-        }
-    };
-
-    rsx! {
-        section {
-            class: if over() { "score-row drop-target" } else { "score-row" },
-            ondragover: move |e: DragEvent| {
-                e.prevent_default();
-                over.set(true);
-            },
-            ondragleave: move |_| over.set(false),
-            ondrop: move |e: DragEvent| {
-                e.prevent_default();
-                over.set(false);
-                let mut state = state;
-                if let Some(dragged) = (state.dragging)() {
-                    state.write(state.db().place_in_score(dragged, Some(score), None));
-                }
-                state.dragging.set(None);
-            },
-            div { class: "score-label", style: "background: {score_color(score)}",
-                span { class: "score-number", super::Rating { rating: score, display, star: 13 } }
-                span { class: "score-count", "{label}" }
-            }
-            div { class: if is_empty { "score-games empty" } else { "score-games" },
-                if is_empty {
-                    span { class: "hint", "No games with this score" }
-                }
-                for (rank, game) in games {
-                    Cover { key: "{game.id}", game, rank, on_drop_before: drop_before }
+            if !unrated.is_empty() || dragging {
+                Shelf {
+                    shelf: ShelfKey::Unrated,
+                    info: count_text(unrated.len()),
+                    games: unrated,
+                    base_height: 196.0,
+                    sizes,
+                    label: rsx! { "Not rated" },
+                    small_label: true,
+                    hint: "Drag one up to a shelf to score it".to_string(),
+                    kind: SpineHours::Mine,
+                    hours_on,
+                    on_drop: move |drop| place(None, drop),
                 }
             }
-        }
-    }
-}
-
-#[component]
-fn UnratedTray(games: Vec<Game>) -> Element {
-    let state = use_context::<AppState>();
-    let mut over = use_signal(|| false);
-    // Dropping on a tile in the tray means the same as dropping on the tray.
-    let clear_score = move |_| {
-        if let Some(dragged) = (state.dragging)() {
-            state.write(state.db().place_in_score(dragged, None, None));
-        }
-    };
-    rsx! {
-        section {
-            class: if over() { "tray drop-target" } else { "tray" },
-            ondragover: move |e: DragEvent| {
-                e.prevent_default();
-                over.set(true);
-            },
-            ondragleave: move |_| over.set(false),
-            ondrop: move |e: DragEvent| {
-                e.prevent_default();
-                over.set(false);
-                let mut state = state;
-                if let Some(dragged) = (state.dragging)() {
-                    state.write(state.db().place_in_score(dragged, None, None));
-                }
-                state.dragging.set(None);
-            },
-            div { class: "tray-label",
-                span { class: "strong", "Finished, not rated" }
-                span { class: "hint", "Drag one onto a row to score it." }
-            }
-            div { class: "score-games",
-                for game in games {
-                    Cover { key: "{game.id}", game, on_drop_before: clear_score }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn NowPlayingCard(game: Game) -> Element {
-    let mut state = use_context::<AppState>();
-    let id = game.id;
-    let mut meta = Vec::new();
-    let platforms = state.platforms();
-    if let Some(tag) = game.owned_on.iter().find_map(|p| platforms.tag(*p)) {
-        meta.push(tag.platform.abbreviation.clone());
-    }
-    if let Some(start) = &game.start_date {
-        meta.push(format!("started {}", format_date(start)));
-    }
-    if let Some(ttb) = game.ttb_normally {
-        meta.push(format!("typical {}", format_duration(ttb)));
-    }
-    let meta = meta.join(" · ");
-
-    rsx! {
-        div { class: "playing-card",
-            Cover { game: game.clone(), small: true }
-            div { class: "playing-text",
-                button { class: "link-title", onclick: move |_| state.selected.set(Some(id)), "{game.title}" }
-                span { class: "hint", "{meta}" }
-            }
-            button { class: "primary small", onclick: move |_| state.modal.set(Some(Modal::Finish(id))), "Finished" }
-            button {
-                class: "small",
-                onclick: move |_| {
-                    state.write(state.db().set_status(id, Status::Paused));
-                    state.notify("Paused. It's under Backlog & lists.");
-                },
-                "Pause"
-            }
-        }
-    }
-}
-
-#[component]
-fn StartSomething() -> Element {
-    let mut state = use_context::<AppState>();
-    rsx! {
-        button { class: "start-something", onclick: move |_| state.view.set(View::Lists),
-            "Start something"
-            br {}
-            "from your backlog"
         }
     }
 }

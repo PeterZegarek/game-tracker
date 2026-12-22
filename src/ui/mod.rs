@@ -2,6 +2,7 @@
 //! component reads with `use_context::<AppState>()`.
 
 mod add;
+mod cabinet;
 mod cover;
 mod detail;
 mod finish;
@@ -19,7 +20,20 @@ use crate::export;
 use crate::platforms;
 
 /// Plain CSS, compiled into the app so `cargo run` works without extra tooling.
-const CSS: &str = include_str!("../../assets/main.css");
+const CSS: &str = concat!(include_str!("../../assets/main.css"), include_str!("../../assets/glow.css"));
+
+/// The styles plus the Rubik font, embedded so nothing is fetched from the web.
+fn styles() -> &'static str {
+    use base64::Engine;
+    static STYLES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let font = base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../assets/fonts/Rubik.ttf"));
+        // WebKitGTK (the Linux window) draws box reflections without their
+        // fade, so they cover the shelves below. Windows and macOS keep them.
+        let extra = if cfg!(target_os = "linux") { ".line { -webkit-box-reflect: none; }" } else { "" };
+        format!("@font-face {{ font-family: Rubik; font-weight: 300 900; src: url(data:font/ttf;base64,{font}) format('truetype'); }}\n{CSS}\n{extra}")
+    });
+    &STYLES
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum View {
@@ -47,6 +61,12 @@ pub struct AppState {
     pub selected: Signal<Option<i64>>,
     /// The game being dragged, if any.
     pub dragging: Signal<Option<i64>>,
+    /// Hours on the dragged box's spine, to size the gap it would fill.
+    pub drag_hours: Signal<Option<f64>>,
+    /// Where the dragged game would land.
+    pub drop_at: Signal<Option<cabinet::DropAt>>,
+    /// The cabinet's measured width.
+    pub case_width: Signal<f64>,
     /// Bumped after every write so views reload from the database.
     pub revision: Signal<u64>,
     pub toast: Signal<Option<Toast>>,
@@ -100,6 +120,19 @@ impl AppState {
     pub fn write(self, result: Result<(), String>) {
         self.check(result);
         self.refresh();
+    }
+
+    /// Finds box colors for games that have a cover and no color yet, in the
+    /// background. Run at launch, after adding a game, after a restore and
+    /// after switching data folders.
+    pub fn fill_colors(self) {
+        let db = self.db();
+        let cache = crate::covers::cache_dir(&self.config.peek().data_folder());
+        spawn(async move {
+            if crate::covers::fill_colors(db, cache).await > 0 {
+                self.refresh();
+            }
+        });
     }
 
     pub fn rating_display(&self) -> RatingDisplay {
@@ -184,8 +217,33 @@ pub fn App() -> Element {
         modal: Signal::new(None),
         selected: Signal::new(None),
         dragging: Signal::new(None),
+        drag_hours: Signal::new(None),
+        drop_at: Signal::new(None),
+        case_width: Signal::new(1376.0),
         revision: Signal::new(0),
         toast: Signal::new(None),
+    });
+
+    // Covers are served from the data folder's cache, downloading on first use.
+    dioxus::desktop::use_asset_handler(crate::covers::ROUTE, move |request, responder| {
+        let url = crate::covers::url_from_src(request.uri().path());
+        let cache = crate::covers::cache_dir(&state.config.peek().data_folder());
+        spawn(async move {
+            let bytes = match url {
+                Some(url) => crate::covers::fetch_for_screen(&url, &cache).await,
+                None => None,
+            };
+            let response = match bytes {
+                Some(bytes) => dioxus::desktop::wry::http::Response::builder()
+                    .header("Content-Type", "image/jpeg")
+                    .header("Cache-Control", "max-age=31536000")
+                    .body(bytes),
+                None => dioxus::desktop::wry::http::Response::builder().status(404).body(Vec::new()),
+            };
+            if let Ok(response) = response {
+                responder.respond(response);
+            }
+        });
     });
 
     // Create the database (or upgrade its schema) once, and ask about
@@ -196,6 +254,18 @@ pub fn App() -> Element {
         if !state.config.read().platforms_asked {
             state.modal.set(Some(Modal::Platforms));
         }
+        state.fill_colors();
+        // DEBUG-TEMP
+        if let Ok(js) = std::env::var("GT_DEBUG_JS") {
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                for part in js.split("@@") {
+                    let v = document::eval(part).join::<String>().await;
+                    eprintln!("DEBUG {v:?}");
+                    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                }
+            });
+        }
     });
 
     let view = (state.view)();
@@ -203,20 +273,16 @@ pub fn App() -> Element {
     let modal = (state.modal)();
 
     rsx! {
-        style { {CSS} }
-        div { class: "app",
+        style { {styles()} }
+        div { class: "page",
             TopBar {}
-            div { class: "body",
-                main { class: "content",
-                    match view {
-                        View::Rankings => rsx! { home::HomeView {} },
-                        View::Lists => rsx! { lists::ListsView {} },
-                        View::Settings => rsx! { settings::SettingsView {} },
-                    }
-                }
-                if let Some(id) = selected {
-                    detail::GameDetail { key: "{id}", id }
-                }
+            match view {
+                View::Rankings => rsx! { home::HomeView {} },
+                View::Lists => rsx! { lists::ListsView {} },
+                View::Settings => rsx! { settings::SettingsView {} },
+            }
+            if let Some(id) = selected {
+                detail::GameDetail { key: "{id}", id }
             }
             match modal {
                 Some(Modal::Add) => rsx! { add::AddGame {} },
@@ -247,26 +313,26 @@ fn TopBar() -> Element {
         }
     };
 
-    let tab = |view: View| if current == view { "tab active" } else { "tab" };
+    let tab = |view: View| if current == view { "btn" } else { "btn plain" };
 
     rsx! {
-        header { class: "topbar",
-            span { class: "brand", "Game Tracker" }
-            nav { class: "tabs",
+        header { class: "top",
+            strong { class: "brand", "Game Tracker" }
+            nav { class: "row", style: "gap: 6px",
                 button { class: tab(View::Rankings), onclick: move |_| go(View::Rankings), "Rankings" }
                 button { class: tab(View::Lists), onclick: move |_| go(View::Lists), "Backlog & lists" }
             }
-            div { class: "spacer" }
-            button { class: "search-button", onclick: move |_| state.modal.set(Some(Modal::Add)),
+            span { class: "fill" }
+            button { class: "btn find", onclick: move |_| state.modal.set(Some(Modal::Add)),
                 {icon_search()}
                 "Find or add a game"
             }
-            button { class: "icon-text-button", title: "Back up now", onclick: backup,
+            button { class: "btn", onclick: backup,
                 {icon_download()}
                 "Back up"
             }
             button {
-                class: if current == View::Settings { "icon-button active" } else { "icon-button" },
+                class: if current == View::Settings { "btn sq" } else { "btn sq plain" },
                 title: "Settings",
                 "aria-label": "Settings",
                 onclick: move |_| go(View::Settings),
@@ -295,7 +361,7 @@ fn ToastView() -> Element {
 
 fn icon_search() -> Element {
     rsx! {
-        svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+        svg { width: "17", height: "17", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2.2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
             circle { cx: "11", cy: "11", r: "7" }
             path { d: "m20 20-3.5-3.5" }
         }
@@ -304,7 +370,7 @@ fn icon_search() -> Element {
 
 fn icon_download() -> Element {
     rsx! {
-        svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+        svg { width: "17", height: "17", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2.2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
             path { d: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3" }
         }
     }
@@ -312,7 +378,7 @@ fn icon_download() -> Element {
 
 fn icon_gear() -> Element {
     rsx! {
-        svg { width: "18", height: "18", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+        svg { width: "19", height: "19", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2.2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
             // Cog outline from Lucide (ISC license).
             path { d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" }
             circle { cx: "12", cy: "12", r: "3" }

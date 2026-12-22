@@ -138,6 +138,8 @@ pub struct Game {
     pub ttb_completely: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
+    /// The box color, from the cover art (see `cover_color`). None until found.
+    pub cover_color: Option<String>,
 }
 
 /// What we know about a game when adding it.
@@ -224,12 +226,14 @@ const MIGRATIONS: &[&str] = &[
         name         TEXT NOT NULL,
         abbreviation TEXT NOT NULL DEFAULT ''
     );",
+    // v3: the color picked from the cover art, as "#rrggbb". NULL until found.
+    "ALTER TABLE games ADD COLUMN cover_color TEXT;",
 ];
 
 const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, owned_on, catalog_platforms, status,
     backlog_pos, rating, rank_in_score, hours, hours_category, thoughts, start_date, end_date,
     completed_100, is_dlc, parent_id, ttb_hastily, ttb_normally, ttb_completely,
-    created_at, updated_at FROM games";
+    created_at, updated_at, cover_color FROM games";
 
 fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
     let status: String = row.get("status")?;
@@ -259,6 +263,7 @@ fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
         ttb_completely: row.get("ttb_completely")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+        cover_color: row.get("cover_color")?,
     })
 }
 
@@ -431,7 +436,8 @@ impl Db {
                 title = ?2, owned_on = ?3, status = ?4, backlog_pos = ?5, rating = ?6,
                 rank_in_score = ?7, hours = ?8, hours_category = ?9, thoughts = ?10,
                 start_date = ?11, end_date = ?12, completed_100 = ?13, is_dlc = ?14,
-                parent_id = ?15, updated_at = datetime('now')
+                parent_id = ?15, cover_color = COALESCE(?16, cover_color),
+                updated_at = datetime('now')
              WHERE id = ?1",
             params![
                 game.id,
@@ -449,6 +455,7 @@ impl Db {
                 game.completed_100,
                 game.is_dlc,
                 if game.is_dlc { game.parent_id } else { None },
+                game.cover_color,
             ],
         )
         .map_err(err)?;
@@ -469,6 +476,25 @@ impl Db {
         )
         .map_err(err)?;
         Ok(())
+    }
+
+    /// Stores the color found in a game's cover. Leaves `updated_at` alone,
+    /// because the Paused, Wishlist and Dropped shelves sort by it.
+    pub fn set_cover_color(&self, id: i64, color: &str) -> DbResult<()> {
+        let conn = self.connect()?;
+        conn.execute("UPDATE games SET cover_color = ?2 WHERE id = ?1", params![id, color])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// Games that have cover art but no color yet: (id, cover url).
+    pub fn missing_colors(&self) -> DbResult<Vec<(i64, String)>> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT id, cover_url FROM games WHERE cover_url IS NOT NULL AND cover_color IS NULL")
+            .map_err(err)?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
     }
 
     /// Stores a manual order: the first id gets position 0, the next 1, and so on.
@@ -513,6 +539,10 @@ impl Db {
         if game.rating != score {
             game.rating = score;
             if game.status != Status::Finished && game.status != Status::Dropped && score.is_some() {
+                // Dropping the game you're playing on a score finishes it today.
+                if game.status == Status::Playing && non_empty(&game.end_date).is_none() {
+                    game.end_date = Some(chrono::Local::now().format("%Y-%m-%d").to_string());
+                }
                 game.status = Status::Finished;
             }
             self.update(&game)?;
@@ -715,6 +745,37 @@ mod tests {
         db.update(&Game { thoughts: "great".into(), ..stale }).unwrap();
         let order: Vec<i64> = db.ranked().unwrap().into_iter().map(|g| g.id).collect();
         assert_eq!(order, [b, a]);
+    }
+
+    #[test]
+    fn cover_color_keeps_updated_at_and_survives_a_stale_form() {
+        let db = temp_db();
+        let id = db
+            .insert(&NewGame { title: "A".into(), cover_url: Some("https://x/a.jpg".into()), ..Default::default() }, Status::Paused)
+            .unwrap();
+        let conn = db.connect().unwrap();
+        conn.execute("UPDATE games SET updated_at = '2020-01-01 00:00:00'", []).unwrap();
+        let stale = db.get(id).unwrap().unwrap(); // form opened before the color was found
+        assert_eq!(db.missing_colors().unwrap(), [(id, "https://x/a.jpg".to_string())]);
+        db.set_cover_color(id, "#aa3311").unwrap();
+        let game = db.get(id).unwrap().unwrap();
+        assert_eq!(game.cover_color.as_deref(), Some("#aa3311"));
+        assert_eq!(game.updated_at, "2020-01-01 00:00:00");
+        assert!(db.missing_colors().unwrap().is_empty());
+        db.update(&stale).unwrap();
+        assert_eq!(db.get(id).unwrap().unwrap().cover_color.as_deref(), Some("#aa3311"));
+        db.update(&Game { cover_color: Some("#112233".into()), ..stale }).unwrap();
+        assert_eq!(db.get(id).unwrap().unwrap().cover_color.as_deref(), Some("#112233"));
+    }
+
+    #[test]
+    fn dropping_the_current_game_on_a_score_finishes_it_today() {
+        let db = temp_db();
+        let id = add(&db, "A", Status::Playing);
+        db.place_in_score(id, Some(8), None).unwrap();
+        let game = db.get(id).unwrap().unwrap();
+        assert_eq!(game.status, Status::Finished);
+        assert!(game.end_date.is_some());
     }
 
     #[test]

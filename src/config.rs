@@ -31,6 +31,9 @@ pub struct Config {
     pub rating_display: RatingDisplay,
     /// Set once the first-launch platform question was answered or skipped.
     pub platforms_asked: bool,
+    /// The Hours switch. Stored inverted so that a config written before the
+    /// switch existed loads with hours shown.
+    pub hide_hours: bool,
 }
 
 impl Config {

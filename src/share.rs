@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use image::imageops::FilterType;
@@ -61,35 +61,15 @@ impl Fonts {
     }
 }
 
-/// Where downloaded covers are kept so later images are instant.
-pub fn cover_cache_dir(data_folder: &Path) -> PathBuf {
-    data_folder.join("covers")
-}
-
 /// Loads each game's cover from the cache, downloading any that are missing.
 /// Games whose cover can't be fetched are drawn as a title tile instead.
 pub async fn load_covers(games: &[Game], cache: &Path) -> HashMap<i64, RgbaImage> {
-    let _ = std::fs::create_dir_all(cache);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .ok();
     let jobs = games.iter().filter_map(|g| {
         let url = g.cover_url.clone()?;
-        let file = cache.join(url.rsplit('/').next()?);
-        let client = client.clone();
         let id = g.id;
         Some(async move {
-            let bytes = match std::fs::read(&file) {
-                Ok(bytes) => bytes,
-                Err(_) => {
-                    let bytes = client?.get(&url).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
-                    let _ = std::fs::write(&file, &bytes);
-                    bytes.to_vec()
-                }
-            };
-            let cover = image::load_from_memory(&bytes).ok()?;
-            Some((id, cover))
+            let bytes = crate::covers::fetch(&url, cache).await?;
+            Some((id, image::load_from_memory(&bytes).ok()?))
         })
     });
     let loaded = futures_util::future::join_all(jobs).await;
@@ -450,6 +430,7 @@ mod tests {
             ttb_completely: None,
             created_at: String::new(),
             updated_at: String::new(),
+            cover_color: None,
         }
     }
 

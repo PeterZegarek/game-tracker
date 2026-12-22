@@ -2,12 +2,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod cover_color;
+mod covers;
 mod db;
 mod export;
 mod igdb;
 mod platforms;
 mod relocate;
 mod share;
+mod shelf;
 mod ui;
 
 use dioxus::desktop::tao::window::Icon;
