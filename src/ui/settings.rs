@@ -184,6 +184,21 @@ pub fn SettingsView() -> Element {
                 }
                 section { class: "set",
                     div {
+                        h3 { "Animations" }
+                        p { class: "soft set-note", "Boxes fly off the shelf, lift and tilt. They also stay still when Windows is set to show fewer animations." }
+                    }
+                    div { class: "row",
+                        button {
+                            class: "btn",
+                            "aria-pressed": if config.no_animations { "false" } else { "true" },
+                            onclick: move |_| state.change_config(|c| c.no_animations = !c.no_animations),
+                            span { class: if config.no_animations { "track" } else { "track on" }, "aria-hidden": "true", span { class: "knob" } }
+                            "Animations"
+                        }
+                    }
+                }
+                section { class: "set",
+                    div {
                         h3 { "My platforms" }
                         p { class: "soft set-note", "Search and adding only offer these. Switch 2 also counts Switch games." }
                     }

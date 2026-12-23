@@ -42,6 +42,17 @@ pub fn close_game(mut state: AppState, id: i64) {
     ));
 }
 
+/// "Put it back": the box flies home to its shelf, then the page closes. With
+/// animations off, or no box on the page behind, it closes without the flight.
+fn put_back(state: AppState, id: i64) {
+    spawn(async move {
+        // The time limit closes the page even if the script fails.
+        let home = document::eval("return await window.gtFlight.back();");
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(900), home.join::<bool>()).await;
+        close_game(state, id);
+    });
+}
+
 /// The big box: spine with the title and hours, then the cover.
 #[component]
 pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
@@ -60,23 +71,27 @@ pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
         })
         .unwrap_or_default();
     rsx! {
-        div { "aria-hidden": "true", style: "perspective: 1400px; flex: 0 0 auto",
+        div { class: "fly", "aria-hidden": "true",
             div { class: "big", style: "width: {width}px; height: {height}px",
-                span {
-                    class: "bs",
-                    style: "width: {spine}px; background: linear-gradient(90deg, #0005, #fff3 80%, #0003), {spine_bg}; color: {ink}",
-                    b { class: "bs-title", "{game.title}" }
-                    b { "{text}" }
+                span { class: "side", style: "width: {spine}px",
+                    span {
+                        class: "bs",
+                        style: "background: linear-gradient(90deg, #0005, #fff3 80%, #0003), {spine_bg}; color: {ink}",
+                        b { class: "bs-title", "{game.title}" }
+                        b { "{text}" }
+                    }
                 }
-                // Coplanar layers in a 3D box can draw in either order, so
-                // only one face is shown: the art, or the title if it can't load.
-                match game.cover_url.as_ref().filter(|_| !broken()) {
-                    Some(url) => rsx! {
-                        img { class: "big-art", src: covers::screen_src_big(url), alt: "", draggable: "false", onerror: move |_| broken.set(true) }
-                    },
-                    None => rsx! {
-                        span { class: "blk big-blk", style: "background: linear-gradient(150deg, #ffffff2e, #0004), {color}; color: {ink}", "{game.title}" }
-                    },
+                span { class: "front",
+                    // Coplanar layers in a 3D box can draw in either order, so
+                    // only one face is shown: the art, or the title if it can't load.
+                    match game.cover_url.as_ref().filter(|_| !broken()) {
+                        Some(url) => rsx! {
+                            img { class: "big-art", src: covers::screen_src_big(url), alt: "", draggable: "false", onerror: move |_| broken.set(true) }
+                        },
+                        None => rsx! {
+                            span { class: "blk big-blk", style: "background: linear-gradient(150deg, #ffffff2e, #0004), {color}; color: {ink}", "{game.title}" }
+                        },
+                    }
                 }
                 if game.completed_100 {
                     span { class: "seal big-seal", "100%" }
@@ -186,17 +201,19 @@ pub fn GameDetail(id: i64) -> Element {
 
     rsx! {
         div {
-            class: "ov",
+            // flight.js watches for this class, and moves the parts separately.
+            class: "ov game-ov",
+            "data-game": "{id}",
             tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "{game.title}",
-            style: "background: radial-gradient(60% 70% at 32% 50%, {color}59, transparent), #0f0e11",
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
-                    close_game(state, id);
+                    put_back(state, id);
                 }
             },
+            div { class: "ov-bg", style: "background: radial-gradient(60% 70% at 32% 50%, {color}59, transparent), #0f0e11" }
             div { class: "sheet game-sheet",
                 BigBox { game: game.clone(), height: 440.0, kind }
                 div { class: "game-col",
@@ -256,7 +273,7 @@ pub fn GameDetail(id: i64) -> Element {
                                     let _ = e.set_focus(true).await;
                                 }
                             },
-                            onclick: move |_| close_game(state, id),
+                            onclick: move |_| put_back(state, id),
                             "Put it back"
                         }
                         button { class: "btn lg", onclick: move |_| editing.set(true), "Edit" }

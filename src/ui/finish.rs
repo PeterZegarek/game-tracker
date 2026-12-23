@@ -2,10 +2,12 @@
 //! Drag it along the shelf, click a neighbor to go before it, or use Move up
 //! and Move down. Hours, thoughts, dates and 100% wait behind pills.
 
+use std::time::Duration;
+
 use dioxus::prelude::*;
 
 use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, score_label, typical_hours};
-use super::detail::close_game;
+use super::detail::{BigBox, close_game};
 use super::{AppState, format_rating, today};
 use crate::config::RatingDisplay;
 use crate::db::{Game, HoursCategory, Status};
@@ -20,6 +22,7 @@ pub fn FinishGame(id: i64) -> Element {
     let mut show_hours = use_signal(|| false);
     let mut show_thoughts = use_signal(|| false);
     let mut show_dates = use_signal(|| false);
+    let mut saving = use_signal(|| false);
 
     let Some(game) = draft() else {
         return rsx! {};
@@ -60,27 +63,41 @@ pub fn FinishGame(id: i64) -> Element {
 
     let before = others.get(index).map(|g| g.id);
     let mut save = move |with_score: bool| {
-        let Some(mut game) = draft() else { return };
+        let Some(mut game) = draft().filter(|_| !saving()) else { return };
+        saving.set(true);
         game.status = Status::Finished;
         if game.end_date.as_deref().unwrap_or("").is_empty() {
             game.end_date = Some(today());
         }
         game.rating = if with_score { score() } else { None };
-        let db = state.db();
-        if state.check(db.update(&game)).is_none() {
-            return;
-        }
-        if let Some(s) = game.rating {
-            state.check(db.place_in_score(id, Some(s), before));
-        }
-        let display = state.rating_display();
-        state.notify(match game.rating {
-            Some(s) => format!("{} is on the {} shelf", game.title, format_rating(s, display)),
-            None => format!("{} is finished, not rated yet", game.title),
+        spawn(async move {
+            // Where the boxes stand now, so they can slide aside for this one.
+            // A time limit on both scripts closes the page even if they fail.
+            let pack = document::eval("return window.gtFlight.pack()");
+            let flies = matches!(tokio::time::timeout(Duration::from_millis(300), pack.join::<bool>()).await, Ok(Ok(true)));
+            let db = state.db();
+            if state.check(db.update(&game)).is_none() {
+                document::eval("document.querySelector('.fin-ov').style.pointerEvents = ''");
+                saving.set(false);
+                return;
+            }
+            if let Some(s) = game.rating {
+                state.check(db.place_in_score(id, Some(s), before));
+            }
+            state.view.set(super::View::Rankings);
+            state.refresh();
+            if flies {
+                let shelve = document::eval(&format!("return await window.gtFlight.shelve({id})"));
+                let _ = tokio::time::timeout(Duration::from_millis(2000), shelve.join::<bool>()).await;
+            }
+            let display = state.rating_display();
+            state.notify(match game.rating {
+                Some(s) => format!("{} is on the {} shelf", game.title, format_rating(s, display)),
+                None => format!("{} is finished, not rated yet", game.title),
+            });
+            state.modal.set(None);
+            close_game(state, id);
         });
-        state.modal.set(None);
-        state.view.set(super::View::Rankings);
-        state.refresh();
     };
 
     let typical = typical_hours(&game).map(|h| format!("Most people take about {}", hours_text(h)));
@@ -95,17 +112,18 @@ pub fn FinishGame(id: i64) -> Element {
 
     rsx! {
         div {
-            class: "ov",
+            class: "ov fin-ov",
             tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "Finished {game.title}",
-            style: "background: radial-gradient(70% 60% at 50% 40%, {color}40, transparent), #0f0e11",
             onkeydown: move |e: KeyboardEvent| {
-                if e.key() == Key::Escape {
+                // While it flies to its shelf, Escape skips to the end (flight.js).
+                if e.key() == Key::Escape && !saving() {
                     close();
                 }
             },
+            div { class: "ov-bg", style: "background: radial-gradient(70% 60% at 50% 40%, {color}40, transparent), #0f0e11" }
             div { class: "sheet",
                 div { class: "fin-head",
                     div {
@@ -282,6 +300,8 @@ pub fn FinishGame(id: i64) -> Element {
                     button { class: "btn plain lg", onclick: move |_| save(false), "Save without a score" }
                 }
             }
+            // The box that flies to the shelf, hidden until then.
+            div { class: "lander", BigBox { game: game.clone(), height: 440.0, kind: SpineHours::Mine } }
         }
     }
 }

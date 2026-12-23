@@ -34,6 +34,12 @@ pub struct Config {
     /// The Hours switch. Stored inverted so that a config written before the
     /// switch existed loads with hours shown.
     pub hide_hours: bool,
+    /// Light strip round the cabinet in the share picture. Off until turned on.
+    pub share_light_strip: bool,
+    /// Title on the share picture. Empty means "My rankings".
+    pub share_title: String,
+    /// Turns off motion. Stored inverted, like the Hours switch.
+    pub no_animations: bool,
 }
 
 impl Config {

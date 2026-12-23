@@ -36,7 +36,7 @@ fn styles() -> &'static str {
 
 const TILT_JS: &str = "if (!window.__tilt) { window.__tilt = true; document.addEventListener('mousemove', (e) => {
   const ov = e.target.closest && e.target.closest('.ov'); if (!ov) return;
-  const b = ov.querySelector('.big'); if (!b || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const b = ov.querySelector('.big'); if (!b || ov.matches('.flying, .still *') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const r = ov.getBoundingClientRect();
   b.style.setProperty('--ry', (30 - ((e.clientX - r.left) / r.width - 0.3) * 50).toFixed(1) + 'deg');
   b.style.setProperty('--rx', (((e.clientY - r.top) / r.height - 0.5) * -14).toFixed(1) + 'deg');
@@ -61,6 +61,9 @@ document.addEventListener('scroll', () => {
   clearTimeout(timer);
   timer = setTimeout(() => root.classList.remove('scrolling'), 150);
 }, { capture: true, passive: true }); }";
+
+/// The box flying between its shelf and its page.
+const FLIGHT_JS: &str = include_str!("../../assets/flight.js");
 
 /// Opens a web address in the normal browser, never in the app window.
 pub fn open_in_browser(url: &str) {
@@ -158,6 +161,16 @@ impl AppState {
                 None
             }
         }
+    }
+
+    /// Changes a setting and saves it, so it's remembered between launches.
+    pub fn change_config(mut self, change: impl FnOnce(&mut Config)) {
+        let mut config = self.config.peek().clone();
+        change(&mut config);
+        if let Err(e) = config.save() {
+            self.error(format!("Could not save settings: {e}"));
+        }
+        self.config.set(config);
     }
 
     /// Runs a database write, then refreshes the views.
@@ -305,6 +318,7 @@ pub fn App() -> Element {
         document::eval(TILT_JS);
         document::eval(ESCAPE_JS);
         document::eval(SCROLL_JS);
+        document::eval(FLIGHT_JS);
     });
 
     let view = (state.view)();
@@ -314,7 +328,7 @@ pub fn App() -> Element {
 
     rsx! {
         style { {styles()} }
-        div { class: "page",
+        div { class: if state.config.read().no_animations { "page still" } else { "page" },
             // The page behind a full-page view can't be reached with Tab.
             div { class: "behind", inert: if covered { Some("true") } else { None },
                 TopBar {}

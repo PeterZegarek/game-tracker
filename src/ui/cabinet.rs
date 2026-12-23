@@ -458,6 +458,8 @@ pub fn Shelf(
         section {
             class: if target.is_some() || aim.unwrap_or(false) { "aim" } else { "" },
             "aria-label": "{name}",
+            // Where flight.js lands a finished game.
+            "data-ranked": if matches!(shelf, ShelfKey::Score(_) | ShelfKey::Unrated) { Some("") } else { None },
             ondragover: move |e: DragEvent| {
                 if (state.dragging)().is_none() {
                     return;
@@ -817,20 +819,13 @@ pub fn NowPlaying(
 /// The Hours switch, remembered between launches.
 #[component]
 pub fn HoursSwitch() -> Element {
-    let mut state = use_context::<AppState>();
+    let state = use_context::<AppState>();
     let on = !state.config.read().hide_hours;
     rsx! {
         button {
             class: "btn",
             "aria-pressed": if on { "true" } else { "false" },
-            onclick: move |_| {
-                let mut config = state.config.read().clone();
-                config.hide_hours = on;
-                if let Err(e) = config.save() {
-                    state.error(format!("Could not save settings: {e}"));
-                }
-                state.config.set(config);
-            },
+            onclick: move |_| state.change_config(|c| c.hide_hours = on),
             span { class: if on { "track on" } else { "track" }, "aria-hidden": "true", span { class: "knob" } }
             "Hours"
         }

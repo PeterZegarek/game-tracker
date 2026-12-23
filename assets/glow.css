@@ -1,7 +1,7 @@
 /* Glow cabinet. Games are boxes on shelves in one softly lit glass case.
    The covers are the color; everything else stays dark and quiet. */
 
-html { color-scheme: dark; background: #0f0e11; }
+html { color-scheme: dark; background: #0f0e11; scrollbar-gutter: stable; } /* shelves must not shift when a page opens over them */
 html, body { margin: 0; height: auto; min-height: 100%; background: #0f0e11; color: #fff; font-family: Rubik, Arial, sans-serif; font-weight: 500; font-size: 15px; line-height: normal; }
 html:has(.ov) { overflow: hidden; }
 * { box-sizing: border-box; }
@@ -136,8 +136,24 @@ p { margin: 0; }
 .big { position: relative; transform-style: preserve-3d; transform: rotateY(var(--ry, 30deg)) rotateX(var(--rx, 0deg)); transition: transform .18s ease-out; }
 .big-art, .big-blk { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 0 14px 14px 0; }
 .big-blk { font-size: 40px; }
-.big-seal { right: -14px; top: -14px; width: 64px; height: 64px; font-size: 16px; }
-.bs { position: absolute; right: 100%; top: 0; height: 100%; transform-origin: right; transform: rotateY(-90deg); display: flex; flex-direction: column; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 0; border-radius: 0; overflow: hidden; }
+.big-seal { right: -14px; top: -14px; width: 64px; height: 64px; font-size: 16px; transform: translateZ(1px) rotate(10deg); transform-origin: 100% 0; }
+.game-ov { animation: none; }
+.game-ov.fade { animation: in .2s ease-out; }
+.game-ov.flying { overflow: hidden; }
+.ov-bg { position: fixed; inset: 0; }
+.game-sheet, .fin-ov .sheet { position: relative; }
+/* A finished game's box on its way to its shelf. */
+.lander { position: fixed; z-index: 3; left: 50%; top: 50%; width: 330px; height: 440px; margin: -220px 0 0 -165px; visibility: hidden; pointer-events: none; }
+.flying .lander { visibility: visible; }
+.fin-ov.flying { overflow: hidden; }
+/* The shelf's own spine and cover, under the big ones during a flight. */
+.copy.copy { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; transition: none; }
+.copy-cover { box-shadow: 7px 8px 14px #0008; clip-path: inset(-14px -40px -4px); }
+/* .fly travels, .big turns, .side is the spine on its hinge (flight.js). */
+.fly { flex: 0 0 auto; position: relative; z-index: 2; perspective: 1400px; }
+.side { position: absolute; right: 100%; top: 0; height: 100%; transform-origin: right; transform: rotateY(-90deg); }
+.front, .front > * { position: absolute; inset: 0; }
+.bs { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 0; overflow: hidden; }
 .bs b { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 24px; font-weight: 800; line-height: 1; white-space: nowrap; }
 .bs .bs-title { flex: 1; min-height: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .big-score { font-size: 72px; font-weight: 900; line-height: 1; min-height: 72px; display: flex; align-items: center; }
@@ -228,11 +244,28 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
   .k:hover, .k:focus-visible, .scrolling .k:hover, .scrolling .k:focus-visible, .sd:hover, .sd:focus-visible, .k:active, .up .k, .k.up { transform: none; }
 }
 
+/* Animations switched off in Settings: the same as the system's own setting above. */
+.still, .still * { transition: none !important; animation: none !important; }
+.still .big { transform: rotateY(30deg); }
+.still :is(.k:hover, .k:focus-visible, .sd:hover, .sd:focus-visible, .k:active, .up .k, .k.up) { transform: none; }
+
 /* Share image */
 .share-ov { background: #0f0e11; }
 .share-sheet { display: flex; flex-wrap: wrap; gap: 34px 60px; align-items: center; justify-content: center; }
-.share-card { flex: 0 0 auto; max-width: min(100%, 760px); min-width: 300px; min-height: 300px; display: flex; align-items: center; justify-content: center; background: #0f0e11; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 1.5px #ffffff38, 0 30px 70px #000; }
-.share-card img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 96px); }
+.share-card { position: relative; container-type: inline-size; flex: 0 0 auto; max-width: min(100%, 760px); min-width: 300px; min-height: 300px; display: flex; align-items: center; justify-content: center; background: #0f0e11; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 1.5px #ffffff38, 0 30px 70px #000; }
+.share-card:not([style]) { width: 300px; }
+.share-card img { display: block; width: 100%; height: auto; }
+/* Sits exactly where the picture's title is drawn. */
+.share-title { position: absolute; left: 3.75cqw; top: 2.6cqw; height: 7cqw; padding: 0 1cqw; display: flex; align-items: center; gap: 1.4cqw; border-radius: 1.4cqw; font-weight: 900; line-height: 1; white-space: nowrap; transition: background .12s; }
+.share-title:hover, .share-ov:has(#share-title:focus) .share-title { background: #ffffff24; }
+.share-title span { padding-block: .15em; border-bottom: max(1.5px, .25cqw) dashed #ffffff8c; }
+.share-title svg { flex: none; width: max(16px, 3cqw); height: auto; }
+.share-label { display: block; font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+.share-field { position: relative; margin-bottom: 8px; }
+.share-field input { width: 100%; height: 56px; padding: 0 54px 0 20px; border: 1.5px solid #ffffff59; border-radius: 20px; background: #0f0e1199; font-size: 19px; font-weight: 700; }
+.share-field button { position: absolute; right: 6px; top: 6px; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; }
+.share-field button:hover { background: #ffffff1f; }
+#share-hint { font-size: 15px; margin-bottom: 24px; }
 .share-side { flex: 0 1 400px; }
 .share-side h2 { font-size: 46px; line-height: 1.04; margin: 0; }
 .share-side p { font-size: 17px; line-height: 1.5; margin: 14px 0 26px; }

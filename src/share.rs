@@ -44,6 +44,12 @@ const ROW_GAP: f32 = 22.0;
 /// The app's box sizes are for boxes this tall; the picture scales them.
 const APP_H: f32 = 215.0;
 
+/// Extra room between the case and the text lines above and below it, so the
+/// strip's glow doesn't wash over them.
+const STRIP_ROOM: f32 = 10.0;
+/// How far the lit tube reaches out from the case.
+const TUBE: f32 = 13.5;
+
 const BG: [u8; 3] = [0x0F, 0x0E, 0x11];
 const CASE_TOP: [u8; 3] = [0x26, 0x24, 0x2C];
 const CASE_MID: [u8; 3] = [0x1A, 0x18, 0x1E];
@@ -243,18 +249,64 @@ fn color_of(game: &Game) -> [u8; 3] {
     hex(game.cover_color.as_deref().unwrap_or(NEUTRAL))
 }
 
+/// The title when none is typed in.
+pub const DEFAULT_TITLE: &str = "My rankings";
+/// Baseline of the title line.
+const TITLE_BASE: f32 = TOP + TITLE_SIZE * 0.78;
+/// Least space between the title and the game count. The preview's pencil sits here.
+const COUNT_GAP: f32 = 78.0;
+
+/// The finished drawing, all but the title, so a new title needs no redraw.
+pub struct Picture {
+    pub image: RgbaImage,
+    /// How wide the title can get before it meets the game count.
+    title_room: f32,
+}
+
+impl Picture {
+    /// The title as it fits: long ones get smaller, down to half size, then
+    /// end in "…". Returns the text and its size on the 1200-wide picture.
+    fn title_line(&self, title: &str) -> (String, f32) {
+        let title = if title.trim().is_empty() { DEFAULT_TITLE } else { title.trim() };
+        let heavy = Face::new(900.0);
+        let size = TITLE_SIZE * (self.title_room / measure(&heavy, title, TITLE_SIZE)).clamp(0.5, 1.0);
+        (fit(&heavy, title, size, self.title_room + 0.5), size)
+    }
+
+    /// The title for the page to lay over the picture: its text, and its CSS
+    /// size in hundredths of the picture's width.
+    pub fn title_css(&self, title: &str) -> (String, f32) {
+        let (line, size) = self.title_line(title);
+        // CSS sizes a font by its em, this drawing by the full height of its lines.
+        let font = Face::new(900.0).main;
+        let em = font.units_per_em().unwrap_or(1000.0) / font.height_unscaled();
+        (line, size * em * 100.0 / WIDTH)
+    }
+
+    /// The whole picture, with its title.
+    pub fn titled(&self, title: &str) -> RgbaImage {
+        let mut img = self.image.clone();
+        let (line, size) = self.title_line(title);
+        text(&mut img, &Face::new(900.0), &line, PAD + 12.0, TITLE_BASE, size, WHITE);
+        img
+    }
+}
+
 /// Draws the rankings. `ranked` must be best first (as `Db::ranked` returns).
 /// `hours_on` prints hours on spines and makes longer games thicker.
+/// `strip_on` puts a light strip in the games' colors round the case.
 pub fn render(
     ranked: &[Game],
     covers: &HashMap<i64, RgbaImage>,
     display: RatingDisplay,
     date: &str,
     hours_on: bool,
-) -> RgbaImage {
+    strip_on: bool,
+) -> Picture {
     let fonts = Fonts::load();
     let shelves = layout(ranked, hours_on);
-    let height = image_height(&shelves);
+    let room = if strip_on { STRIP_ROOM } else { 0.0 };
+    let height = image_height(&shelves) + 2.0 * room;
     let mut img = RgbaImage::from_pixel(px(WIDTH), px(height), Rgba([BG[0], BG[1], BG[2], 255]));
     let rated: Vec<&Game> = shelves.iter().flat_map(|s| s.rows.iter().flatten()).map(|p| p.game).collect();
 
@@ -262,20 +314,22 @@ pub fn render(
     let picks = [0, 2, 4, 6].map(|i| rated.get(i.min(rated.len().saturating_sub(1))).map_or(hex(NEUTRAL), |g| color_of(g)));
     ambient(&mut img, picks);
 
-    // Title line.
-    let base = TOP + TITLE_SIZE * 0.78;
-    text(&mut img, &fonts.heavy, "My rankings", PAD + 12.0, base, TITLE_SIZE, WHITE);
+    // The title line's right end. The title itself is drawn by `Picture::titled`.
     let count = if rated.len() == 1 { "1 game".to_string() } else { format!("{} games", rated.len()) };
     let total: f64 = rated.iter().filter_map(|g| g.hours).sum();
     let sub = if hours_on && total > 0.0 { format!("{count}, {} hours", total.round()) } else { count };
     let size = 22.5;
     let w = measure(&fonts.soft, &sub, size);
-    text(&mut img, &fonts.soft, &sub, WIDTH - PAD - 12.0 - w, base, size, SOFT);
+    text(&mut img, &fonts.soft, &sub, WIDTH - PAD - 12.0 - w, TITLE_BASE, size, SOFT);
+    let title_room = WIDTH - 2.0 * (PAD + 12.0) - w - COUNT_GAP;
 
     // The case: a rounded panel, lighter at the top, with a deep shadow under it.
-    let (cx, cy, cw) = (PAD, header_height(), WIDTH - 2.0 * PAD);
-    let ch = height - cy - footer_height();
+    let (cx, cy, cw) = (PAD, header_height() + room, WIDTH - 2.0 * PAD);
+    let ch = height - cy - footer_height() - room;
     soft_shadow(&mut img, cx, cy + 40.0, cw, ch, 45.0, 0.67, Some((cx, cy, cw, ch, CASE_R)));
+    if strip_on {
+        light_strip(&mut img, (cx, cy, cw, ch, CASE_R), &strip_colors(&rated));
+    }
     let case = Some((cx, cy, cw, ch, CASE_R));
     for i in 0..(ch * SCALE).ceil() as usize {
         let t = i as f32 / (ch * SCALE);
@@ -302,7 +356,7 @@ pub fn render(
     text(&mut img, &fonts.soft, "Made with Game Tracker", PAD + 12.0, foot, FOOT_SIZE, SOFT);
     let w = measure(&fonts.soft, date, FOOT_SIZE);
     text(&mut img, &fonts.soft, date, WIDTH - PAD - 12.0 - w, foot, FOOT_SIZE, SOFT);
-    img
+    Picture { image: img, title_room }
 }
 
 type Clip = Option<(f32, f32, f32, f32, f32)>;
@@ -530,10 +584,28 @@ fn side_box(img: &mut RgbaImage, fonts: &Fonts, game: &Game, x: f32, y: f32, w: 
         vertical_text(img, &fonts.bold, &label, x + w / 2.0, end - len / 2.0, size, ink);
         end -= len + 10.0 * k;
     }
-    let size = (w * 0.42).clamp(9.0, 17.0);
-    let title = fit(&fonts.bold, &game.title, size, end - start);
-    let len = measure(&fonts.bold, &title, size);
-    vertical_text(img, &fonts.bold, &title, x + w / 2.0, start + len / 2.0, size, ink);
+    // One line when the name fits, else two smaller ones side by side.
+    let room = end - start;
+    let mut size = (w * 0.42).clamp(9.0, 17.0);
+    let mut lines = vec![game.title.clone()];
+    if measure(&fonts.bold, &game.title, size) > room {
+        size = size.min(w * 0.4);
+        let smallest = size * 0.78;
+        lines = wrap(&fonts.bold, &game.title, size, room, 2);
+        while size > smallest && lines.iter().any(|l| l.ends_with('…') || measure(&fonts.bold, l, size) > room) {
+            size *= 0.94;
+            lines = wrap(&fonts.bold, &game.title, size, room, 2);
+        }
+    }
+    let lines: Vec<String> = lines.iter().map(|l| fit(&fonts.bold, l, size, room)).collect();
+    let longest = lines.iter().map(|l| measure(&fonts.bold, l, size)).fold(0.0, f32::max);
+    let gap = size * 1.12;
+    let first = x + (w - gap * (lines.len() - 1) as f32) / 2.0;
+    for (i, line) in lines.iter().enumerate() {
+        // Reads upward, so every line starts at the same height near the foot.
+        let len = measure(&fonts.bold, line, size);
+        vertical_text(img, &fonts.bold, line, first + gap * i as f32, start + longest - len / 2.0, size, ink);
+    }
 }
 
 /// The spine color and its ink, as the app picks them.
@@ -682,6 +754,104 @@ fn halo(img: &mut RgbaImage, (x, y, w, h): (f32, f32, f32, f32), color: [u8; 3],
         }
         0.6 * case.map_or(1.0, |c| rounded_coverage(dx as f32 + 0.5, dy as f32 + 0.5, c))
     });
+}
+
+/// The light strip round the case: a bright tube with a soft glow, in colors
+/// taken from the games. Draw it after the case's shadow and before the case.
+fn light_strip(img: &mut RgbaImage, (x, y, w, h, r): (f32, f32, f32, f32, f32), colors: &[[u8; 3]]) {
+    let s = SCALE;
+    let shape = (x * s, y * s, w * s, h * s, r * s);
+    let (mx, my) = ((x + w / 2.0) * s, (y + h / 2.0) * s);
+    let wheel = color_wheel(colors);
+    let glow: Vec<[u8; 3]> = wheel.iter().map(|&c| vivid(c, 1.5, 1.25)).collect();
+    let tube: Vec<[u8; 3]> = wheel.iter().map(|&c| vivid(c, 1.35, 1.5)).collect();
+    // Clear of the corners, everything between the sides is under the case.
+    let (inner_x, inner_y) = (((x + 1.0) * s) as i64..((x + w - 1.0) * s) as i64, ((y + r) * s) as i64..((y + h - r) * s) as i64);
+    for dy in 0..img.height() as i64 {
+        let beside = inner_y.contains(&dy);
+        let mut dx = 0;
+        while dx < img.width() as i64 {
+            if beside && inner_x.contains(&dx) {
+                dx = inner_x.end;
+                continue;
+            }
+            let (fx, fy) = (dx as f32 + 0.5, dy as f32 + 0.5);
+            let out = rounded_distance(fx, fy, shape) / s;
+            if out > -1.0 {
+                // Angle clockwise from the top left, as a share of the full turn.
+                let turn = ((fx - mx).atan2(my - fy) / std::f32::consts::TAU + 40.0 / 360.0).rem_euclid(1.0);
+                let at = (turn * wheel.len() as f32) as usize % wheel.len();
+                // The glow: the tube's shape, 25 px larger and blurred.
+                blend(img, dx, dy, glow[at], 0.85 * 0.5 * (1.0 - erf((out - 25.5) / (19.5 * std::f32::consts::SQRT_2))));
+                // The tube: a dark gap at the case, color, and a white hot core.
+                let edge = ((TUBE - out) * s + 0.5).clamp(0.0, 1.0);
+                if edge > 0.0 {
+                    let core = 0.88 * smooth(4.2, 6.0, out) * (1.0 - smooth(8.0, 9.8, out));
+                    let rim = 0.4 * smooth(9.0, TUBE, out);
+                    let lit = mix(tube[at], WHITE, core.max(rim));
+                    let gap = ((2.25 - out) * s + 0.5).clamp(0.0, 1.0);
+                    blend(img, dx, dy, mix(lit, BG, gap), edge);
+                }
+            }
+            dx += 1;
+        }
+    }
+}
+
+/// Up to nine clearly different colors from the best games, in rainbow order,
+/// starting with the color of the best one.
+fn strip_colors(ranked: &[&Game]) -> Vec<[u8; 3]> {
+    let mut picked: Vec<(f32, [u8; 3])> = Vec::new();
+    for game in ranked {
+        let color = color_of(game);
+        let (hue, strength) = hue_and_strength(color);
+        let apart = |other: f32| ((hue - other + 180.0).rem_euclid(360.0) - 180.0).abs();
+        if strength >= 0.45 && picked.iter().all(|p| apart(p.0) >= 25.0) {
+            picked.push((hue, color));
+        }
+        if picked.len() == 9 {
+            break;
+        }
+    }
+    let Some(&(first, _)) = picked.first() else { return vec![[0xC9, 0xC5, 0xD6]] };
+    picked.sort_by(|a, b| (a.0 - first).rem_euclid(360.0).total_cmp(&(b.0 - first).rem_euclid(360.0)));
+    picked.into_iter().map(|p| p.1).collect()
+}
+
+/// Hue in degrees, and saturation (HSL) from 0 to 1.
+fn hue_and_strength(c: [u8; 3]) -> (f32, f32) {
+    let [r, g, b] = c.map(|v| v as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    if d < 0.001 {
+        return (0.0, 0.0);
+    }
+    let sector = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    (sector * 60.0, d / (1.0 - (max + min - 1.0).abs()))
+}
+
+/// The colors blended into a full circle, back to the first at the end.
+fn color_wheel(colors: &[[u8; 3]]) -> Vec<[u8; 3]> {
+    const STEPS: usize = 2048;
+    (0..STEPS)
+        .map(|i| {
+            let at = i as f32 / STEPS as f32 * colors.len() as f32;
+            let a = at as usize;
+            mix(colors[a % colors.len()], colors[(a + 1) % colors.len()], at.fract())
+        })
+        .collect()
+}
+
+/// A stronger, brighter version of a color, as CSS's saturate() and brightness().
+fn vivid(c: [u8; 3], saturate: f32, brightness: f32) -> [u8; 3] {
+    let gray = 0.213 * c[0] as f32 + 0.715 * c[1] as f32 + 0.072 * c[2] as f32;
+    c.map(|v| ((gray + (v as f32 - gray) * saturate).clamp(0.0, 255.0) * brightness).min(255.0).round() as u8)
+}
+
+/// 0 below `from`, 1 above `to`, and a smooth step between.
+fn smooth(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// A blurred shadow of a rectangle (Gaussian, standard deviation `sigma`).
@@ -1079,6 +1249,32 @@ fn wrap(fonts: &Face, s: &str, size: f32, width: f32, max_lines: usize) -> Vec<S
 mod tests {
     use super::*;
 
+    fn render(ranked: &[Game], covers: &HashMap<i64, RgbaImage>, display: RatingDisplay, date: &str, hours_on: bool, strip_on: bool) -> RgbaImage {
+        super::render(ranked, covers, display, date, hours_on, strip_on).titled("")
+    }
+
+    #[test]
+    fn titles_fit_beside_the_game_count() {
+        let games = vec![game(1, "Celeste", 10, false), game(2, "Hades", 9, false)];
+        let picture = super::render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "", true, false);
+        assert_eq!(picture.titled("  ").as_raw(), picture.titled(DEFAULT_TITLE).as_raw());
+        assert_eq!(picture.title_line(" Hall of fame "), ("Hall of fame".to_string(), TITLE_SIZE));
+        let heavy = Face::new(900.0);
+        for title in ["The games I will never stop talking on".to_string(), "W".repeat(40)] {
+            let (line, size) = picture.title_line(&title);
+            assert!((TITLE_SIZE * 0.5..TITLE_SIZE).contains(&size));
+            assert!(measure(&heavy, &line, size) <= picture.title_room + 1.0);
+            // Nothing right of its room changes, where the game count is.
+            let (img, right) = (picture.titled(&title), px(PAD + 12.0 + picture.title_room) + 4);
+            for y in 0..px(header_height()) {
+                for x in right..img.width() {
+                    assert_eq!(img.get_pixel(x, y), picture.image.get_pixel(x, y));
+                }
+            }
+        }
+        assert!(picture.title_line(&"W".repeat(80)).0.ends_with('…'));
+    }
+
     fn game(id: i64, title: &str, rating: i64, completed: bool) -> Game {
         Game {
             id,
@@ -1116,7 +1312,7 @@ mod tests {
     #[test]
     fn renders_one_shelf_per_used_score() {
         let games = vec![game(1, "Hollow Knight", 10, true), game(2, "Celeste", 10, false), game(3, "Elden Ring", 9, false)];
-        let img = render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "Dec 22, 2026", true);
+        let img = render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "Dec 22, 2026", true, false);
         assert_eq!(img.width(), px(WIDTH));
         // Header, a 10 shelf and a 9 shelf with one row each, footer.
         let shelves = shelf_top(10) + shelf_top(9) + 2.0 * EDGE_H + box_height(10) + box_height(9);
@@ -1136,7 +1332,7 @@ mod tests {
     fn boxes_stand_in_the_middle_of_the_shelf() {
         let mut g = game(1, "Celeste", 7, false);
         g.cover_color = Some("#e04040".into());
-        let img = render(std::slice::from_ref(&g), &HashMap::new(), RatingDisplay::OutOfTen, "", false);
+        let img = render(std::slice::from_ref(&g), &HashMap::new(), RatingDisplay::OutOfTen, "", false, false);
         let shelves = layout(std::slice::from_ref(&g), false);
         // Find the box's red across a line through the middle of the box.
         let y = px(shelf_y(&shelves, 0) + shelf_top(7) + box_height(7) / 2.0);
@@ -1178,7 +1374,7 @@ mod tests {
         let s = &shelves[0];
         let spine = s.rows[0][0].spine;
         let (x0, y0) = (px(PAD + (WIDTH - 2.0 * PAD - s.row_width(&s.rows[0])) / 2.0), px(shelf_y(&shelves, 0) + shelf_top(10)));
-        let on = render(std::slice::from_ref(&g), &HashMap::new(), RatingDisplay::OutOfTen, "", true);
+        let on = render(std::slice::from_ref(&g), &HashMap::new(), RatingDisplay::OutOfTen, "", true, false);
         let light = (0..px(spine))
             .flat_map(|dx| (0..px(box_height(10))).map(move |dy| (x0 + dx, y0 + dy)))
             .filter(|&(x, y)| on.get_pixel(x, y).0[1] > 200)
@@ -1246,6 +1442,36 @@ mod tests {
         // Nothing far out, and nothing under the shelf line.
         assert!(at(x - 50.0, y + 60.0) <= 2);
         assert_eq!(at(x + 50.0, y + h + 2.0), 0);
+    }
+
+    #[test]
+    fn the_light_strip_adds_only_its_own_room() {
+        let games = vec![game(1, "Celeste", 10, false), game(2, "Hades", 9, false)];
+        let draw = |strip| render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "", true, strip);
+        let (off, on) = (draw(false), draw(true));
+        assert_eq!(on.height(), off.height() + px(2.0 * STRIP_ROOM));
+        // The cabinet inside is the same picture, moved down.
+        let (x, y) = (px(PAD + 100.0), px(header_height() + 60.0));
+        for i in 0..px(300.0) {
+            assert_eq!(off.get_pixel(x + i, y), on.get_pixel(x + i, y + px(STRIP_ROOM)));
+        }
+    }
+
+    #[test]
+    fn strip_colors_are_clearly_different() {
+        let with = |colors: &[&str]| -> Vec<Game> {
+            colors.iter().enumerate().map(|(i, c)| Game { cover_color: Some(c.to_string()), ..game(i as i64, "Game", 8, false) }).collect()
+        };
+        let pick = |games: &[Game]| strip_colors(&games.iter().collect::<Vec<_>>());
+        // Two close reds count once, and the best game's color leads.
+        assert_eq!(pick(&with(&["#d02020", "#d03020", "#2050d0"])), [[0xD0, 0x20, 0x20], [0x20, 0x50, 0xD0]]);
+        assert_eq!(pick(&with(&["#808080", "#8a8792"])), [[0xC9, 0xC5, 0xD6]]);
+        assert_eq!(pick(&[]), [[0xC9, 0xC5, 0xD6]]);
+        let rainbow: Vec<String> = (0..24).map(|i| {
+            let f = |shift: f32| (((i as f32 * 15.0 + shift).to_radians().cos() * 0.5 + 0.5) * 255.0) as u8;
+            format!("#{:02x}{:02x}{:02x}", f(0.0), f(240.0), f(120.0))
+        }).collect();
+        assert!(pick(&with(&rainbow.iter().map(String::as_str).collect::<Vec<_>>())).len() <= 9);
     }
 
     #[test]
