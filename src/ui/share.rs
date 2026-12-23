@@ -88,10 +88,23 @@ pub fn ShareImage() -> Element {
     };
 
     let ready = rendered().is_some();
+    // Two soft patches of light behind the page, in the colors of the best games.
+    let glow = use_hook(move || {
+        let ranked = state.check(state.db().ranked()).unwrap_or_default();
+        let color = |i: usize| {
+            ranked.get(i.min(ranked.len().saturating_sub(1))).and_then(|g| g.cover_color.clone()).unwrap_or_else(|| crate::cover_color::NEUTRAL.to_string())
+        };
+        format!(
+            "background: radial-gradient(ellipse 46% 62% at 22% 36%, {}a0, transparent), radial-gradient(ellipse 44% 62% at 52% 66%, {}90, transparent), #0f0e11",
+            color(0),
+            color(2)
+        )
+    });
 
     rsx! {
         dialog {
             class: "ov share-ov",
+            style: "{glow}",
             tabindex: "-1",
             open: true,
             "aria-label": "Share your rankings",
@@ -112,7 +125,7 @@ pub fn ShareImage() -> Element {
                 }
                 div { class: "share-side",
                     h2 { "Show off the cabinet" }
-                    p { class: "soft", "Every rated game, best first, as one picture you can paste anywhere." }
+                    p { class: "soft", "Every rated game, best first, on one tall picture." }
                     div { class: "row",
                         button {
                             class: "btn pri lg",
