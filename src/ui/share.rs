@@ -9,6 +9,8 @@ use crate::share::{self, DEFAULT_TITLE, Picture};
 
 struct Rendered {
     picture: Picture,
+    /// The Hours and Light strip switches it was drawn with.
+    look: (bool, bool),
     /// The picture without its title, which the page shows as text on top.
     preview: String,
 }
@@ -48,7 +50,7 @@ pub fn ShareImage() -> Element {
                 let picture = share::render(&ranked, &loaded, display, &date, hours, strip);
                 let png = share::to_png(&picture.image)?;
                 let preview = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
-                Ok::<_, String>(Rendered { picture, preview })
+                Ok::<_, String>(Rendered { picture, look: (hours, strip), preview })
             })
             .await
             .map_err(|e| e.to_string())
@@ -114,7 +116,8 @@ pub fn ShareImage() -> Element {
         });
     };
 
-    let ready = rendered().is_some();
+    // Off while a switch is being redrawn, so Copy never takes the old look.
+    let ready = rendered().is_some_and(|r| r.look == (hours_on(), strip_on()));
     let strip_on = strip_on();
     // Two soft patches of light behind the page, in the colors of the best games.
     let glow = use_hook(move || {
