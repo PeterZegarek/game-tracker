@@ -131,7 +131,7 @@ fn spine_hours(h: f64) -> String {
 }
 
 /// Loads each game's cover from the cache, downloading any that are missing,
-/// at the sharp 2x size the biggest boxes need. Games whose cover can't be
+/// cut to the exact size of the box each one goes on. Games whose cover can't be
 /// fetched are drawn as a plain box with their title.
 pub async fn load_covers(games: &[Game], cache: &Path) -> HashMap<i64, RgbaImage> {
     let jobs = games.iter().filter_map(|g| {
@@ -139,16 +139,14 @@ pub async fn load_covers(games: &[Game], cache: &Path) -> HashMap<i64, RgbaImage
         let id = g.id;
         Some(async move {
             let bytes = crate::covers::fetch_for_screen(&url, cache).await?;
-            Some((id, image::load_from_memory(&bytes).ok()?))
+            Some((id, box_height(g.rating?), image::load_from_memory(&bytes).ok()?))
         })
     });
     let loaded = futures_util::future::join_all(jobs).await;
-    let h = box_height(10);
-    let (w, h) = (px(cover_w(h)), px(h));
     loaded
         .into_iter()
         .flatten()
-        .map(|(id, cover)| (id, cover.resize_to_fill(w, h, FilterType::Lanczos3).to_rgba8()))
+        .map(|(id, h, cover)| (id, cover.resize_to_fill(px(cover_w(h)), px(h), FilterType::Lanczos3).to_rgba8()))
         .collect()
 }
 
@@ -277,7 +275,7 @@ pub fn render(
     // The case: a rounded panel, lighter at the top, with a deep shadow under it.
     let (cx, cy, cw) = (PAD, header_height(), WIDTH - 2.0 * PAD);
     let ch = height - cy - footer_height();
-    soft_shadow(&mut img, cx, cy + 40.0, cw, ch, 45.0, 0.67, None);
+    soft_shadow(&mut img, cx, cy + 40.0, cw, ch, 45.0, 0.67, Some((cx, cy, cw, ch, CASE_R)));
     let case = Some((cx, cy, cw, ch, CASE_R));
     for i in 0..(ch * SCALE).ceil() as usize {
         let t = i as f32 / (ch * SCALE);
@@ -644,17 +642,51 @@ fn ambient(img: &mut RgbaImage, colors: [[u8; 3]; 4]) {
         }
         *p = Rgba([c[0], c[1], c[2], 255]);
     }
-    *img = image::imageops::resize(&small, img.width(), img.height(), FilterType::Triangle);
+    stretch(&small, img);
+}
+
+/// Scales `small` up to fill `img` with a smooth blend between pixels.
+fn stretch(small: &RgbaImage, img: &mut RgbaImage) {
+    // For each output pixel along one side: the two source pixels and how far between them.
+    let steps = |from: u32, to: u32| -> Vec<(u32, u32, f32)> {
+        (0..to)
+            .map(|i| {
+                let at = ((i as f32 + 0.5) * from as f32 / to as f32 - 0.5).clamp(0.0, (from - 1) as f32);
+                let a = at as u32;
+                (a, (a + 1).min(from - 1), at.fract())
+            })
+            .collect()
+    };
+    let across = steps(small.width(), img.width());
+    let down = steps(small.height(), img.height());
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let mut line = vec![[0.0f32; 3]; small.width() as usize];
+    for (row, &(y0, y1, ty)) in img.rows_mut().zip(&down) {
+        for (x, c) in line.iter_mut().enumerate() {
+            let (a, b) = (small.get_pixel(x as u32, y0).0, small.get_pixel(x as u32, y1).0);
+            *c = [0, 1, 2].map(|i| lerp(a[i] as f32, b[i] as f32, ty));
+        }
+        for (p, &(x0, x1, tx)) in row.zip(&across) {
+            let (a, b) = (line[x0 as usize], line[x1 as usize]);
+            let [r, g, b] = [0, 1, 2].map(|i| (lerp(a[i], b[i], tx) + 0.5) as u8);
+            *p = Rgba([r, g, b, 255]);
+        }
+    }
 }
 
 /// A blurred shadow of a rectangle (Gaussian, standard deviation `sigma`).
+/// Skips what an opaque rounded rectangle drawn later will cover (`hidden`).
 #[allow(clippy::too_many_arguments)]
-fn soft_shadow(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, sigma: f32, alpha: f32, clip: Clip) {
+fn soft_shadow(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, sigma: f32, alpha: f32, hidden: Clip) {
     let s = SCALE;
     let reach = sigma * 3.0;
     let k = 1.0 / (sigma * std::f32::consts::SQRT_2);
     let along = |p: f32, a: f32, b: f32| 0.5 * (erf((p - a) * k) - erf((p - b) * k));
-    let clip = clip.map(|(a, b, c, d, e)| (a * s, b * s, c * s, d * s, e * s));
+    // The part of each line that is surely covered: clear of the corners and edges.
+    let hidden = hidden.map(|(hx, hy, hw, hh, r)| {
+        let i = |v: f32| (v * s) as i64;
+        (i(hx + 1.0)..i(hx + hw - 1.0), i(hy + r)..i(hy + hh - r))
+    });
     let cols: Vec<f32> = (((x - reach) * s).floor() as i64..((x + w + reach) * s).ceil() as i64)
         .map(|dx| along((dx as f32 + 0.5) / s, x, x + w))
         .collect();
@@ -664,10 +696,12 @@ fn soft_shadow(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, sigma: f32, 
         if ay < 0.002 {
             continue;
         }
+        let skip = hidden.as_ref().filter(|(_, rows)| rows.contains(&dy)).map_or(0..0, |(cols, _)| cols.clone());
         for (i, ax) in cols.iter().enumerate() {
             let dx = x0 + i as i64;
-            let cov = clip.map_or(1.0, |c| rounded_coverage(dx as f32 + 0.5, dy as f32 + 0.5, c));
-            blend(img, dx, dy, BLACK, alpha * ax * ay * cov);
+            if !skip.contains(&dx) {
+                blend(img, dx, dy, BLACK, alpha * ax * ay);
+            }
         }
     }
 }
@@ -841,7 +875,11 @@ fn blend(img: &mut RgbaImage, x: i64, y: i64, color: [u8; 3], alpha: f32) {
         return;
     }
     let p = img.get_pixel_mut(x as u32, y as u32);
-    let a = alpha.min(1.0);
+    if alpha >= 1.0 {
+        *p = Rgba([color[0], color[1], color[2], 255]);
+        return;
+    }
+    let a = alpha;
     // Paints over what is there, also on a see-through layer.
     let below = p.0[3] as f32 / 255.0;
     let out = a + below * (1.0 - a);
@@ -867,6 +905,11 @@ fn rounded_distance(px_: f32, py: f32, (x, y, w, h, r): (f32, f32, f32, f32, f32
 
 /// How much of the device pixel (px, py) lies inside a rounded rectangle.
 fn rounded_coverage(px_: f32, py: f32, shape: (f32, f32, f32, f32, f32)) -> f32 {
+    let (x, y, w, h, r) = shape;
+    // Clear of the corners and edges: no need for the distance.
+    if px_ >= x + 0.5 && px_ <= x + w - 0.5 && py >= y + r && py <= y + h - r {
+        return 1.0;
+    }
     (0.5 - rounded_distance(px_, py, shape)).clamp(0.0, 1.0)
 }
 
@@ -1137,6 +1180,31 @@ mod tests {
         assert!(lines[3].ends_with('…'));
         let cut = fit(&fonts.bold, "The Legend of Zelda Tears of the Kingdom", 13.0, 80.0);
         assert!(cut.ends_with('…') && measure(&fonts.bold, &cut, 13.0) <= 80.0);
+    }
+
+    #[test]
+    fn stretching_blends_smoothly_and_keeps_flat_color() {
+        let mut small = RgbaImage::from_pixel(2, 1, Rgba([0, 40, 80, 255]));
+        small.put_pixel(1, 0, Rgba([200, 40, 80, 255]));
+        let mut big = RgbaImage::new(16, 8);
+        stretch(&small, &mut big);
+        let reds: Vec<u8> = (0..16).map(|x| big.get_pixel(x, 3).0[0]).collect();
+        assert_eq!((reds[0], reds[15]), (0, 200));
+        assert!(reds.windows(2).all(|w| w[0] <= w[1] && w[1] - w[0] <= 26), "{reds:?}");
+        assert!(big.pixels().all(|p| p.0[1..] == [40, 80, 255]));
+    }
+
+    #[test]
+    fn the_hidden_part_of_a_shadow_is_all_that_is_skipped() {
+        let (shadow, case) = ((20.0, 40.0, 100.0, 80.0), (20.0, 20.0, 100.0, 80.0, 16.0));
+        let draw = |hidden| {
+            let mut img = RgbaImage::from_pixel(280, 280, Rgba([200, 200, 200, 255]));
+            let (x, y, w, h) = shadow;
+            soft_shadow(&mut img, x, y, w, h, 8.0, 0.67, hidden);
+            fill_rect(&mut img, case.0, case.1, case.2, case.3, [30, 30, 30], 1.0, Some(case));
+            img
+        };
+        assert!(draw(Some(case)) == draw(None));
     }
 
     #[test]

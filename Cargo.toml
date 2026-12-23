@@ -1,6 +1,6 @@
 [package]
 name = "game-tracker"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 description = "Local-first desktop game tracker"
 publish = false
@@ -30,3 +30,9 @@ opt-level = 0
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.release]
+# A smaller app that starts a little faster, for a slower release build.
+lto = true
+codegen-units = 1
+strip = true

@@ -3,7 +3,7 @@
 //! IGDB authenticates with a Twitch developer app. The client id and secret
 //! come from the user's local config and are never compiled into the app.
 
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::Datelike;
@@ -45,11 +45,16 @@ struct CachedToken {
 /// Twitch tokens last about 60 days, so one token is reused across calls.
 static TOKEN: Mutex<Option<CachedToken>> = Mutex::new(None);
 
-fn http() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .expect("HTTP client should build")
+/// One client for every request, so searches reuse the open connection
+/// instead of making a new secure one each time.
+fn http() -> &'static reqwest::Client {
+    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .expect("HTTP client should build")
+    });
+    &CLIENT
 }
 
 async fn access_token(creds: &Credentials) -> Result<String, String> {
