@@ -72,16 +72,28 @@ pub async fn fetch_for_screen(url: &str, cache: &Path) -> Option<Vec<u8>> {
 /// Name of the app's own cover route, served by `serve` in the UI.
 pub const ROUTE: &str = "gtcover";
 
-/// What an `<img src>` should point at for a cover URL.
+/// What an `<img src>` should point at for a cover URL: the normal size,
+/// which is plenty for boxes on a shelf and quick to decode.
 pub fn screen_src(url: &str) -> String {
     format!("/{ROUTE}/{}", URL_SAFE_NO_PAD.encode(url))
 }
 
-/// The cover URL behind a `screen_src` path. Only IGDB images are fetched.
-pub fn url_from_src(path: &str) -> Option<String> {
-    let encoded = path.trim_start_matches('/').strip_prefix(ROUTE)?.trim_start_matches('/');
+/// The same cover at twice the size where IGDB has one, for the big box on
+/// a game's page.
+pub fn screen_src_big(url: &str) -> String {
+    format!("/{ROUTE}/big/{}", URL_SAFE_NO_PAD.encode(url))
+}
+
+/// The cover URL behind a `screen_src` or `screen_src_big` path, and whether
+/// the big copy was asked for. Only IGDB images are fetched.
+pub fn url_from_src(path: &str) -> Option<(String, bool)> {
+    let rest = path.trim_start_matches('/').strip_prefix(ROUTE)?.trim_start_matches('/');
+    let (encoded, big) = match rest.strip_prefix("big/") {
+        Some(encoded) => (encoded, true),
+        None => (rest, false),
+    };
     let url = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?;
-    url.starts_with("https://images.igdb.com/").then_some(url)
+    url.starts_with("https://images.igdb.com/").then_some((url, big))
 }
 
 /// The colors a cached cover offers (best first), for the Edit form. Empty
@@ -118,7 +130,8 @@ mod tests {
     #[test]
     fn screen_src_round_trips_igdb_urls_only() {
         let url = "https://images.igdb.com/igdb/image/upload/t_cover_big/co8d9t.jpg";
-        assert_eq!(url_from_src(&screen_src(url)).as_deref(), Some(url));
+        assert_eq!(url_from_src(&screen_src(url)), Some((url.to_string(), false)));
+        assert_eq!(url_from_src(&screen_src_big(url)), Some((url.to_string(), true)));
         assert_eq!(url_from_src(&screen_src("https://example.com/x.jpg")), None);
         assert_eq!(url_from_src("/gtcover/!!"), None);
     }

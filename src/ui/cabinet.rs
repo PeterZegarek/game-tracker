@@ -23,7 +23,9 @@ pub struct Sizes {
 
 impl Sizes {
     pub fn new(case: f64) -> Sizes {
-        let z = (case / 1376.0).clamp(0.56, 1.45);
+        // Boxes shrink in narrow windows but don't grow past full size on wide
+        // ones, so more shelves fit on screen.
+        let z = (case / 1376.0).clamp(0.56, 1.0);
         let pad = (44.0 * z).max(22.0).round();
         let gap = (16.0 * z).round();
         Sizes { z, pad, gap, room: case - 2.0 * pad + gap }
@@ -40,16 +42,16 @@ impl Sizes {
     }
 
     pub fn playing_height(&self) -> f64 {
-        (168.0 * self.z).round().max(132.0)
+        (150.0 * self.z).round().max(120.0)
     }
 }
 
 /// Base box height for a score's shelf.
 pub fn score_height(score: i64) -> f64 {
     match score {
-        10 => 330.0,
-        9 => 270.0,
-        _ => 196.0,
+        10 => 190.0,
+        9 => 165.0,
+        _ => 140.0,
     }
 }
 
@@ -218,7 +220,7 @@ pub fn GameBox(
     let face = rsx! {
         span { class: "blk", style: "background: linear-gradient(150deg, #ffffff2e, #0004), {color}; color: {ink}; font-size: {blank_font}px", "{title}" }
         if let Some(src) = art.clone() {
-            img { src, alt: "", draggable: "false" }
+            img { src, alt: "", draggable: "false", loading: "lazy", decoding: "async" }
         }
     };
 
@@ -381,7 +383,7 @@ pub fn Shelf(
     let rows = shelf::pack(&items, height, sizes.room, sizes.gap);
     let row_count = rows.len();
     let open = !games.is_empty() || target.is_some();
-    let top = if open { if base_height > 300.0 { 50 } else { 40 } } else { 0 };
+    let top = if open { if base_height > 180.0 { 34 } else { 28 } } else { 0 };
     let min = if !open && dragging.is_some() { 96 } else { 0 };
     let right = (sizes.pad - sizes.gap).max(0.0);
     let color = games.first().map(color_of).unwrap_or_else(|| NEUTRAL.to_string());
@@ -895,6 +897,8 @@ mod tests {
         let small = Sizes::new(500.0);
         assert_eq!(small.z, 0.56);
         assert_eq!(small.pad, 25.0);
-        assert_eq!(small.playing_height(), 132.0);
+        assert_eq!(small.playing_height(), 120.0);
+        // Wide windows don't make boxes bigger.
+        assert_eq!(Sizes::new(2400.0).height(190.0), 190.0);
     }
 }

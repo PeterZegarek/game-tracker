@@ -20,10 +20,10 @@ pub fn ListsView() -> Element {
     let playing = state.check(db.by_status(Status::Playing)).unwrap_or_default();
 
     let shelves = [
-        (Status::Backlog, 270.0, "Next up is on the left"),
-        (Status::Wishlist, 196.0, "Not owned yet"),
-        (Status::Paused, 196.0, "Started, on hold"),
-        (Status::Dropped, 196.0, "Not finishing"),
+        (Status::Backlog, 190.0, "Next up is on the left"),
+        (Status::Wishlist, 140.0, "Not owned yet"),
+        (Status::Paused, 140.0, "Started, on hold"),
+        (Status::Dropped, 140.0, "Not finishing"),
     ];
 
     let place = move |status: Status, (id, before): (i64, Option<i64>)| {

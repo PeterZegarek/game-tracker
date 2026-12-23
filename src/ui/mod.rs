@@ -118,21 +118,26 @@ impl AppState {
         *self.revision.write() += 1;
     }
 
-    pub fn notify(mut self, text: impl Into<String>) {
-        let text = text.into();
-        self.toast.set(Some(Toast { text: text.clone(), is_error: false }));
-        // Plain notices fade after a few seconds; errors stay until dismissed.
+    pub fn notify(self, text: impl Into<String>) {
+        self.show(text.into(), false, 4);
+    }
+
+    pub fn error(self, text: impl Into<String>) {
+        self.show(text.into(), true, 8);
+    }
+
+    /// Shows a message at the bottom that closes by itself after `seconds`
+    /// (errors stay a little longer). Clicking it closes it sooner.
+    fn show(mut self, text: String, is_error: bool, seconds: u64) {
+        self.toast.set(Some(Toast { text: text.clone(), is_error }));
         let mut toast = self.toast;
-        spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-            if toast.peek().as_ref().is_some_and(|t| t.text == text && !t.is_error) {
+        // Not tied to the screen that showed it, which may close first.
+        dioxus::dioxus_core::spawn_forever(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+            if toast.peek().as_ref().is_some_and(|t| t.text == text && t.is_error == is_error) {
                 toast.set(None);
             }
         });
-    }
-
-    pub fn error(mut self, text: impl Into<String>) {
-        self.toast.set(Some(Toast { text: text.into(), is_error: true }));
     }
 
     /// Shows an error toast if `result` failed, and returns the value otherwise.
@@ -260,13 +265,14 @@ pub fn App() -> Element {
         let cache = crate::covers::cache_dir(&state.config.peek().data_folder());
         spawn(async move {
             let bytes = match url {
-                Some(url) => crate::covers::fetch_for_screen(&url, &cache).await,
+                Some((url, true)) => crate::covers::fetch_for_screen(&url, &cache).await,
+                Some((url, false)) => crate::covers::fetch(&url, &cache).await,
                 None => None,
             };
             let response = match bytes {
                 Some(bytes) => dioxus::desktop::wry::http::Response::builder()
                     .header("Content-Type", "image/jpeg")
-                    .header("Cache-Control", "max-age=31536000")
+                    .header("Cache-Control", "max-age=31536000, immutable")
                     .body(bytes),
                 None => dioxus::desktop::wry::http::Response::builder().status(404).body(Vec::new()),
             };

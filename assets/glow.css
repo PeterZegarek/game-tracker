@@ -66,9 +66,10 @@ p { margin: 0; }
 .first { display: flex; align-items: center; gap: 18px; padding: 34px 0 30px; font-size: 17px; font-weight: 700; }
 
 /* ---- A box facing out ---- */
-.k, .sd { position: relative; display: flex; flex: none; transition: transform .16s cubic-bezier(.2, 1.5, .4, 1), filter .16s, opacity .16s; user-select: none; -webkit-user-select: none; }
+.k, .sd { position: relative; display: flex; flex: none; transition: transform .16s cubic-bezier(.2, 1.5, .4, 1), opacity .16s; user-select: none; -webkit-user-select: none; }
 .k > *, .sd > * { pointer-events: none; }
-.k { filter: drop-shadow(7px 8px 8px #0008); }
+/* A shadow on the cover instead of a filter on the whole box: filters on every box made scrolling choppy. */
+.k .cv { box-shadow: 7px 8px 14px #0008; }
 .k:hover, .k:focus-visible { transform: perspective(900px) translateY(-8px) rotateY(-6deg) scale(1.02); z-index: 5; }
 .k:active { transform: translateY(-3px) scale(.98); }
 .k img, .sd img { -webkit-user-drag: none; }
@@ -238,3 +239,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .credit-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
 .np.aim .np-line .cv, .np.aim .np-line .sd { box-shadow: 0 0 0 3px #fff; }
 .np-text .np-name { margin: 3px 0 8px; }
+
+/* Scrolling: shelves off screen aren't drawn until they come near. */
+.cab > section { content-visibility: auto; contain-intrinsic-size: auto 260px; }
+
+/* One game playing in a narrow window: the tools wrap onto a line above, so
+   the box keeps standing on the cabinet. */
+.np:not(.np-many) { flex-wrap: wrap-reverse; align-items: flex-start; } /* with wrap-reverse, flex-start is the bottom */

@@ -97,7 +97,17 @@ fn cover_w(height: f32) -> f32 {
 
 /// Spine beside each cover: thicker for longer games when hours are on.
 fn spine_w(hours: Option<f64>) -> f32 {
-    hours.map_or(8.0, |h| (8.0 + h.min(120.0) as f32 * 0.25).round())
+    // Wide enough to print the hours on, and thicker for longer games.
+    hours.map_or(8.0, |h| (26.0 + h.min(120.0) as f32 * 0.18).round())
+}
+
+/// Hours as printed on a spine: "82 h", "7.5 h".
+fn spine_hours(h: f64) -> String {
+    if h >= 10.0 || h.fract() < 0.05 || h.fract() > 0.95 {
+        format!("{} h", h.round())
+    } else {
+        format!("{:.1} h", h)
+    }
 }
 
 /// Loads each game's cover from the cache, downloading any that are missing,
@@ -217,7 +227,8 @@ pub fn render(
         for (r, row) in shelf.rows.iter().enumerate() {
             let mut x = cx + SIDE;
             for (game, spine) in row {
-                game_box(&mut img, &fonts, game, covers.get(&game.id), x, top, *spine, shelf.height, case);
+                let hours = if hours_on { game.hours } else { None };
+                game_box(&mut img, &fonts, game, covers.get(&game.id), x, top, *spine, shelf.height, hours, case);
                 x += spine + cover_w(shelf.height) + BOX_GAP;
             }
             if r < last {
@@ -262,6 +273,7 @@ fn game_box(
     y: f32,
     spine: f32,
     height: f32,
+    hours: Option<f64>,
     case: Option<(f32, f32, f32, f32, f32)>,
 ) {
     let color = hex(game.cover_color.as_deref().unwrap_or(NEUTRAL));
@@ -270,6 +282,13 @@ fn game_box(
         let t = i as f32 / (spine * SCALE);
         let shade = mix(mix(color, BLACK, 0.4 * (1.0 - t)), WHITE, 0.2 * t);
         fill_rect(img, x + i as f32 / SCALE, y, 1.0 / SCALE, height, shade, 1.0, case);
+    }
+    if let Some(h) = hours {
+        // The hours read up the spine, as in the app.
+        let (_, ink) = crate::cover_color::spine(&format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]));
+        let ink = if ink == "#ffffff" { WHITE } else { [0x1a, 0x12, 0x06] };
+        let size = (spine * 0.6).clamp(15.0, 22.0);
+        vertical_text(img, &fonts.bold, &spine_hours(h), x + spine / 2.0, y + height / 2.0, size, ink);
     }
     let (ax, w) = (x + spine, cover_w(height));
     match cover {
@@ -315,6 +334,39 @@ fn seal(img: &mut RgbaImage, x: f32, y: f32, d: f32) {
             let turn = (fx.atan2(-fy).to_degrees() - 20.0).rem_euclid(360.0) / 90.0;
             let i = (turn.floor() as usize).min(3);
             blend(img, dx, dy, mix(STOPS[i], STOPS[i + 1], turn - i as f32), cov);
+        }
+    }
+}
+
+/// One line of text turned to read bottom to top, centered on (cx, cy).
+fn vertical_text(img: &mut RgbaImage, face: &Face, s: &str, cx: f32, cy: f32, size: f32, color: [u8; 3]) {
+    let w = (measure(face, s, size) * SCALE).ceil() as u32 + 2;
+    let h = (size * 1.25 * SCALE).ceil() as u32;
+    let mut cov = image::GrayImage::new(w, h);
+    let scale = PxScale::from(size * SCALE);
+    let mut caret = 1.0;
+    let baseline = size * 0.95 * SCALE;
+    for c in s.chars() {
+        let font = face.for_char(c);
+        let id = font.glyph_id(c);
+        let glyph = id.with_scale_and_position(scale, ab_glyph::point(caret, baseline));
+        if let Some(outline) = font.outline_glyph(glyph) {
+            let b = outline.px_bounds();
+            outline.draw(|gx, gy, v| {
+                let (px_, py) = (b.min.x as i64 + gx as i64, b.min.y as i64 + gy as i64);
+                if px_ >= 0 && py >= 0 && (px_ as u32) < w && (py as u32) < h {
+                    let p = cov.get_pixel_mut(px_ as u32, py as u32);
+                    p.0[0] = p.0[0].saturating_add((v * 255.0) as u8);
+                }
+            });
+        }
+        caret += font.as_scaled(scale).h_advance(id);
+    }
+    let turned = image::imageops::rotate270(&cov);
+    let (ox, oy) = ((cx * SCALE) as i64 - turned.width() as i64 / 2, (cy * SCALE) as i64 - turned.height() as i64 / 2);
+    for (tx, ty, p) in turned.enumerate_pixels() {
+        if p.0[0] > 0 {
+            blend(img, ox + tx as i64, oy + ty as i64, color, p.0[0] as f32 / 255.0);
         }
     }
 }
@@ -577,6 +629,26 @@ mod tests {
             let used: f32 = row.iter().map(|(_, s)| s + cover_w(124.0) + BOX_GAP).sum::<f32>() - BOX_GAP;
             assert!(used <= room);
         }
+    }
+
+    #[test]
+    fn hours_are_printed_on_spines() {
+        let mut g = game(1, "Persona", 10, false);
+        g.hours = Some(118.0);
+        g.cover_color = Some("#af101c".into());
+        let spine_area = |img: &RgbaImage| {
+            let (x0, y0) = (px(PAD + SIDE), px(PAD + HEADER_H + SHELF_TOP));
+            (0..px(spine_w(Some(118.0))))
+                .flat_map(|dx| (0..px(box_height(10))).map(move |dy| (x0 + dx, y0 + dy)))
+                .filter(|&(x, y)| img.get_pixel(x, y).0[1] > 200)
+                .count()
+        };
+        let on = render(std::slice::from_ref(&g), &HashMap::new(), RatingDisplay::OutOfTen, "", true);
+        // White text on the red spine.
+        assert!(spine_area(&on) > 100);
+        assert_eq!(spine_hours(118.0), "118 h");
+        assert_eq!(spine_hours(7.5), "7.5 h");
+        assert_eq!(spine_hours(7.0), "7 h");
     }
 
     #[test]

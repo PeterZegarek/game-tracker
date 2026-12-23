@@ -72,7 +72,7 @@ pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
                 // only one face is shown: the art, or the title if it can't load.
                 match game.cover_url.as_ref().filter(|_| !broken()) {
                     Some(url) => rsx! {
-                        img { class: "big-art", src: covers::screen_src(url), alt: "", draggable: "false", onerror: move |_| broken.set(true) }
+                        img { class: "big-art", src: covers::screen_src_big(url), alt: "", draggable: "false", onerror: move |_| broken.set(true) }
                     },
                     None => rsx! {
                         span { class: "blk big-blk", style: "background: linear-gradient(150deg, #ffffff2e, #0004), {color}; color: {ink}", "{game.title}" }

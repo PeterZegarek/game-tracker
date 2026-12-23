@@ -119,7 +119,7 @@ pub fn HomeView() -> Element {
                     shelf: ShelfKey::Unrated,
                     info: count_text(unrated.len()),
                     games: unrated,
-                    base_height: 196.0,
+                    base_height: 140.0,
                     sizes,
                     label: rsx! { "Not rated" },
                     small_label: true,
