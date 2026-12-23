@@ -348,16 +348,14 @@ fn draw_shelf(
         })
         .collect();
 
-    // A glow behind each box in its own color, fading out toward the top.
+    // A halo behind each box in its own color, as far out on every side.
     for (r, row) in s.rows.iter().enumerate() {
         for (p, &x) in row.iter().zip(&xs[r]) {
-            let w = p.width(h);
-            let glow = (x + w / 2.0, tops[r] + h * 0.65, w * 1.05, h * 0.85);
-            ellipse_glow(img, glow, color_of(p.game), 0.78, Some((y, total * 0.4)), case, (y, total));
+            halo(img, (x, tops[r], p.width(h), h), color_of(p.game), y, case);
         }
     }
     // A lamp above the middle of the shelf.
-    ellipse_glow(img, (cx + cw / 2.0, y, cw / 2.0, total * 0.6), WHITE, 0.12, None, case, (y, total));
+    ellipse_glow(img, (cx + cw / 2.0, y, cw / 2.0, total * 0.6), WHITE, 0.12, case, (y, total));
 
     let last = s.rows.len() - 1;
     for (r, row) in s.rows.iter().enumerate() {
@@ -588,14 +586,12 @@ fn shine(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, r: f32) {
 }
 
 /// Glow in the shape of an ellipse, `(cx, cy, rx, ry)`, fading linearly to
-/// nothing at its edge. `fade_in` = (from, over): it also fades in from the
-/// top of its shelf. Kept within the shelf's rows `bounds` = (top, height).
+/// nothing at its edge. Kept within the shelf's rows `bounds` = (top, height).
 fn ellipse_glow(
     img: &mut RgbaImage,
     (cx, cy, rx, ry): (f32, f32, f32, f32),
     color: [u8; 3],
     alpha: f32,
-    fade_in: Option<(f32, f32)>,
     clip: Clip,
     (top, height): (f32, f32),
 ) {
@@ -607,10 +603,6 @@ fn ellipse_glow(
     let x1 = ((cx + rx) * s).ceil() as i64;
     for dy in y0..y1 {
         let ly = (dy as f32 + 0.5) / s;
-        let mask = fade_in.map_or(1.0, |(from, over)| ((ly - from) / over).clamp(0.0, 1.0));
-        if mask <= 0.0 {
-            continue;
-        }
         let ny = (ly - cy) / ry;
         for dx in x0..x1 {
             let nx = ((dx as f32 + 0.5) / s - cx) / rx;
@@ -619,7 +611,7 @@ fn ellipse_glow(
                 continue;
             }
             let cov = clip.map_or(1.0, |c| rounded_coverage(dx as f32 + 0.5, dy as f32 + 0.5, c));
-            blend(img, dx, dy, color, alpha * (1.0 - d) * mask * cov);
+            blend(img, dx, dy, color, alpha * (1.0 - d) * cov);
         }
     }
 }
@@ -674,33 +666,66 @@ fn stretch(small: &RgbaImage, img: &mut RgbaImage) {
     }
 }
 
+/// Light in a box's color round the box `(x, y, w, h)`, the same distance out
+/// on every side. It ends at the shelf the box stands on, and at `top`.
+fn halo(img: &mut RgbaImage, (x, y, w, h): (f32, f32, f32, f32), color: [u8; 3], top: f32, case: Clip) {
+    let s = SCALE;
+    // The app's halo, for a box of its tallest size, scaled to this one.
+    let k = h / 190.0;
+    let grow = 4.0 * k;
+    let area = (x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow);
+    let case = case.map(|(a, b, c, d, e)| (a * s, b * s, c * s, d * s, e * s));
+    let rows = (top * s).round() as i64..((y + h) * s).round() as i64;
+    blurred_rect(img, area, 17.0 * k, color, |dx, dy| {
+        if !rows.contains(&dy) {
+            return 0.0;
+        }
+        0.6 * case.map_or(1.0, |c| rounded_coverage(dx as f32 + 0.5, dy as f32 + 0.5, c))
+    });
+}
+
 /// A blurred shadow of a rectangle (Gaussian, standard deviation `sigma`).
 /// Skips what an opaque rounded rectangle drawn later will cover (`hidden`).
 #[allow(clippy::too_many_arguments)]
 fn soft_shadow(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, sigma: f32, alpha: f32, hidden: Clip) {
+    // The part of each line that is surely covered: clear of the corners and edges.
+    let hidden = hidden.map(|(hx, hy, hw, hh, r)| {
+        let i = |v: f32| (v * SCALE) as i64;
+        (i(hx + 1.0)..i(hx + hw - 1.0), i(hy + r)..i(hy + hh - r))
+    });
+    blurred_rect(img, (x, y, w, h), sigma, BLACK, |dx, dy| match &hidden {
+        Some((cols, rows)) if rows.contains(&dy) && cols.contains(&dx) => 0.0,
+        _ => alpha,
+    });
+}
+
+/// A rectangle of one color, blurred. `alpha` says how strong it is at each
+/// device pixel.
+fn blurred_rect(
+    img: &mut RgbaImage,
+    (x, y, w, h): (f32, f32, f32, f32),
+    sigma: f32,
+    color: [u8; 3],
+    alpha: impl Fn(i64, i64) -> f32,
+) {
     let s = SCALE;
     let reach = sigma * 3.0;
     let k = 1.0 / (sigma * std::f32::consts::SQRT_2);
     let along = |p: f32, a: f32, b: f32| 0.5 * (erf((p - a) * k) - erf((p - b) * k));
-    // The part of each line that is surely covered: clear of the corners and edges.
-    let hidden = hidden.map(|(hx, hy, hw, hh, r)| {
-        let i = |v: f32| (v * s) as i64;
-        (i(hx + 1.0)..i(hx + hw - 1.0), i(hy + r)..i(hy + hh - r))
-    });
-    let cols: Vec<f32> = (((x - reach) * s).floor() as i64..((x + w + reach) * s).ceil() as i64)
+    let x0 = ((x - reach) * s).floor() as i64;
+    let cols: Vec<f32> = (x0..((x + w + reach) * s).ceil() as i64)
         .map(|dx| along((dx as f32 + 0.5) / s, x, x + w))
         .collect();
-    let x0 = ((x - reach) * s).floor() as i64;
     for dy in ((y - reach) * s).floor() as i64..((y + h + reach) * s).ceil() as i64 {
         let ay = along((dy as f32 + 0.5) / s, y, y + h);
         if ay < 0.002 {
             continue;
         }
-        let skip = hidden.as_ref().filter(|(_, rows)| rows.contains(&dy)).map_or(0..0, |(cols, _)| cols.clone());
         for (i, ax) in cols.iter().enumerate() {
             let dx = x0 + i as i64;
-            if !skip.contains(&dx) {
-                blend(img, dx, dy, BLACK, alpha * ax * ay);
+            let a = alpha(dx, dy);
+            if a > 0.0 {
+                blend(img, dx, dy, color, a * ax * ay);
             }
         }
     }
@@ -1205,6 +1230,22 @@ mod tests {
             img
         };
         assert!(draw(Some(case)) == draw(None));
+    }
+
+    #[test]
+    fn a_halo_is_centered_on_its_box_and_stays_close() {
+        let mut img = RgbaImage::from_pixel(px(400.0), px(300.0), Rgba([0, 0, 0, 255]));
+        let (x, y, w, h) = (150.0, 80.0, 100.0, 190.0);
+        halo(&mut img, (x, y, w, h), WHITE, 20.0, None);
+        let at = |x: f32, y: f32| img.get_pixel(px(x), px(y)).0[0] as i32;
+        for d in [5.0, 15.0, 30.0] {
+            assert!((at(x - d, y + 60.0) - at(x + w + d - 0.5, y + 60.0)).abs() <= 1, "left and right at {d}");
+            assert!((at(x - d, y + 90.0) - at(x + 50.0, y - d)).abs() <= 6, "side and top at {d}");
+        }
+        assert!(at(x - 5.0, y + 60.0) > 40);
+        // Nothing far out, and nothing under the shelf line.
+        assert!(at(x - 50.0, y + 60.0) <= 2);
+        assert_eq!(at(x + 50.0, y + h + 2.0), 0);
     }
 
     #[test]

@@ -420,32 +420,28 @@ pub fn Shelf(
 
     let mut boards = Vec::new();
     for (r, row) in rows.iter().enumerate() {
-        // Light behind each box, in its color.
+        // Light behind each box, in its color: (left, width, color).
         let mut x = sizes.pad;
-        let mut spots = Vec::new();
+        let mut lights = Vec::new();
         for spot in row {
-            let (w, c) = match &places[spot.index] {
+            let (box_w, gap, color) = match &places[spot.index] {
                 Place::Game(i) => {
                     let h = items[spot.index].hours;
-                    let w = if spot.front { shelf::spine_width(h) + shelf::cover_width(height) + sizes.gap } else { shelf::side_width(h) + shelf::SIDE_GAP };
-                    (w, color_of(&games[*i]))
+                    let (w, gap) = if spot.front {
+                        (shelf::spine_width(h) + shelf::cover_width(height), sizes.gap)
+                    } else {
+                        (shelf::side_width(h), shelf::SIDE_GAP)
+                    };
+                    (w, gap, Some(color_of(&games[*i])))
                 }
-                Place::Gap => {
-                    let w = shelf::spine_width(drag_hours) + shelf::cover_width(height) + sizes.gap;
-                    x += w;
-                    continue;
-                }
+                Place::Gap => (shelf::spine_width(drag_hours) + shelf::cover_width(height), sizes.gap, None),
             };
-            spots.push(format!(
-                "radial-gradient({}px {}px at {}px 62%, {c}b0, transparent)",
-                (w * 1.15).round(),
-                (height * 0.72).round(),
-                (x + w / 2.0).round()
-            ));
-            x += w;
+            if let Some(color) = color {
+                lights.push((x, box_w, color));
+            }
+            x += box_w + gap;
         }
-        let glow = if spots.is_empty() { String::new() } else { format!("background: {}", spots.join(", ")) };
-        boards.push((r, glow, row.clone()));
+        boards.push((r, lights, row.clone()));
     }
 
     let drop = move |e: DragEvent| {
@@ -472,49 +468,55 @@ pub fn Shelf(
                 }
             },
             ondrop: drop,
-            for (r, glow, row) in boards {
+            for (r, lights, row) in boards {
                 div { key: "{r}", class: "bd",
-                    div { class: "gl", "aria-hidden": "true", style: "{glow}" }
-                    div {
-                        class: "line",
-                        style: line_style.clone().unwrap_or_else(|| format!("padding: {top}px {right}px 0 {}px; min-height: {min}px", sizes.pad)),
-                        if r == 0 && games.is_empty() && target.is_none() {
-                            if let Some(empty) = &empty {
-                                {empty}
+                    div { class: "stand",
+                        div { class: "gl", "aria-hidden": "true",
+                            for (n, (left, width, color)) in lights.into_iter().enumerate() {
+                                i { key: "{n}", style: "left: {left}px; width: {width}px; height: {height}px; color: {color}" }
                             }
                         }
-                        for spot in row {
-                            match &places[spot.index] {
-                                Place::Gap => {
-                                    let w = shelf::spine_width(drag_hours) + shelf::cover_width(height);
-                                    rsx! {
-                                        div {
-                                            key: "gap-{r}",
-                                            class: "gap",
-                                            style: "width: {w}px; height: {height}px; margin-right: {sizes.gap}px",
-                                            ondragover: move |e: DragEvent| e.prevent_default(),
+                        div {
+                            class: "line",
+                            style: line_style.clone().unwrap_or_else(|| format!("padding: {top}px {right}px 0 {}px; min-height: {min}px", sizes.pad)),
+                            if r == 0 && games.is_empty() && target.is_none() {
+                                if let Some(empty) = &empty {
+                                    {empty}
+                                }
+                            }
+                            for spot in row {
+                                match &places[spot.index] {
+                                    Place::Gap => {
+                                        let w = shelf::spine_width(drag_hours) + shelf::cover_width(height);
+                                        rsx! {
+                                            div {
+                                                key: "gap-{r}",
+                                                class: "gap",
+                                                style: "width: {w}px; height: {height}px; margin-right: {sizes.gap}px",
+                                                ondragover: move |e: DragEvent| e.prevent_default(),
+                                            }
                                         }
                                     }
-                                }
-                                Place::Game(i) => {
-                                    let g = games[*i].clone();
-                                    let tag = tags.as_ref().and_then(|t| t.iter().find(|(id, _)| *id == g.id).map(|(_, name)| name.clone()));
-                                    let margin = if spot.front { sizes.gap } else { shelf::SIDE_GAP };
-                                    let extra = placing.map(|p| if p == g.id { "up".to_string() } else { "rest".to_string() });
-                                    rsx! {
-                                        GameBox {
-                                            key: "{g.id}",
-                                            extra,
-                                            on_pick,
-                                            hours: items[spot.index].hours,
-                                            game: g,
-                                            height,
-                                            spot,
-                                            kind,
-                                            tag,
-                                            want,
-                                            margin,
-                                            slot: Some((shelf, slot_of[*i])),
+                                    Place::Game(i) => {
+                                        let g = games[*i].clone();
+                                        let tag = tags.as_ref().and_then(|t| t.iter().find(|(id, _)| *id == g.id).map(|(_, name)| name.clone()));
+                                        let margin = if spot.front { sizes.gap } else { shelf::SIDE_GAP };
+                                        let extra = placing.map(|p| if p == g.id { "up".to_string() } else { "rest".to_string() });
+                                        rsx! {
+                                            GameBox {
+                                                key: "{g.id}",
+                                                extra,
+                                                on_pick,
+                                                hours: items[spot.index].hours,
+                                                game: g,
+                                                height,
+                                                spot,
+                                                kind,
+                                                tag,
+                                                want,
+                                                margin,
+                                                slot: Some((shelf, slot_of[*i])),
+                                            }
                                         }
                                     }
                                 }

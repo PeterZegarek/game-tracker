@@ -53,6 +53,15 @@ const ESCAPE_JS: &str = "if (!window.__esc) { window.__esc = true; document.addE
   ov.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
 }); }";
 
+/// Marks the page while it scrolls, so covers under the mouse lie flat until it
+/// stops: a cover turned in 3D makes every scrolled frame slow to draw.
+const SCROLL_JS: &str = "if (!window.__scroll) { window.__scroll = true; let timer; const root = document.documentElement;
+document.addEventListener('scroll', () => {
+  root.classList.add('scrolling');
+  clearTimeout(timer);
+  timer = setTimeout(() => root.classList.remove('scrolling'), 150);
+}, { capture: true, passive: true }); }";
+
 /// Opens a web address in the normal browser, never in the app window.
 pub fn open_in_browser(url: &str) {
     let result = if cfg!(target_os = "windows") {
@@ -295,6 +304,7 @@ pub fn App() -> Element {
         // so mouse moves don't go through Rust.
         document::eval(TILT_JS);
         document::eval(ESCAPE_JS);
+        document::eval(SCROLL_JS);
     });
 
     let view = (state.view)();
