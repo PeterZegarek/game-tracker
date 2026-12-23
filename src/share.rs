@@ -298,12 +298,13 @@ fn game_box(
             } else {
                 image::imageops::resize(art, px(w), px(height), FilterType::Triangle)
             };
-            paste_rounded(img, &art, ax, y, 4.0);
+            paste_rounded(img, &art, ax, y, 5.0);
         }
         None => {
             let (bg, ink) = crate::cover_color::spine(&format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]));
             let ink = if ink == "#ffffff" { WHITE } else { BLACK };
-            rounded_rect(img, ax, y, w, height, 4.0, hex(&bg), 1.0);
+            // Square on the spine side, rounded on the open side.
+            fill_rect(img, ax, y, w, height, hex(&bg), 1.0, Some((ax - 6.0, y, w + 6.0, height, 5.0)));
             let size = if height > 150.0 { 17.0 } else { 14.0 };
             let lines = wrap(&fonts.bold, &game.title, size, w - 14.0, 5);
             let mut ty = y + 10.0 + size;
@@ -426,17 +427,6 @@ fn rounded_coverage(px_: f32, py: f32, (x, y, w, h, r): (f32, f32, f32, f32, f32
     (0.5 - d).clamp(0.0, 1.0)
 }
 
-#[allow(clippy::too_many_arguments)] // plain drawing call: position, size, radius, color
-fn rounded_rect(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, r: f32, color: [u8; 3], alpha: f32) {
-    let shape = (x * SCALE, y * SCALE, w * SCALE, h * SCALE, r * SCALE);
-    for dy in (y * SCALE).floor() as i64..((y + h) * SCALE).ceil() as i64 {
-        for dx in (x * SCALE).floor() as i64..((x + w) * SCALE).ceil() as i64 {
-            let cov = rounded_coverage(dx as f32 + 0.5, dy as f32 + 0.5, shape);
-            blend(img, dx, dy, color, cov * alpha);
-        }
-    }
-}
-
 /// A plain rectangle, optionally clipped to a rounded rectangle.
 #[allow(clippy::too_many_arguments)]
 fn fill_rect(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 3], alpha: f32, clip: Option<(f32, f32, f32, f32, f32)>) {
@@ -451,7 +441,8 @@ fn fill_rect(img: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 3]
 
 fn paste_rounded(img: &mut RgbaImage, art: &RgbaImage, x: f32, y: f32, r: f32) {
     let (ox, oy) = ((x * SCALE).round() as i64, (y * SCALE).round() as i64);
-    let shape = (ox as f32, oy as f32, art.width() as f32, art.height() as f32, r * SCALE);
+    // Rounded on the right only: the left edge meets the spine, square like a real case.
+    let shape = (ox as f32 - r * SCALE, oy as f32, art.width() as f32 + r * SCALE, art.height() as f32, r * SCALE);
     for (ax, ay, p) in art.enumerate_pixels() {
         let (dx, dy) = (ox + ax as i64, oy + ay as i64);
         let cov = rounded_coverage(dx as f32 + 0.5, dy as f32 + 0.5, shape);

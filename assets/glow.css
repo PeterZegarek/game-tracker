@@ -76,7 +76,7 @@ p { margin: 0; }
 .sp { display: flex; align-items: center; justify-content: center; overflow: hidden; clip-path: polygon(0 3%, 100% 0, 100% 100%, 0 98.5%); background-image: linear-gradient(90deg, #0007, #0000 45%, #fff3 88%, #0004); transition: width .28s ease-out; }
 .sp b, .sd b { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; line-height: 1; }
 .sp b { font-weight: 800; }
-.cv { position: relative; overflow: hidden; border-radius: 2px 12px 12px 2px; }
+.cv { position: relative; overflow: hidden; border-radius: 0 12px 12px 0; }
 .cv img, .pop img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .cv:after, .pop:after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff38, inset 3px 0 3px #ffffff40; background: linear-gradient(115deg, #ffffff38, #fff0 28%); }
 .blk { display: flex; align-items: flex-start; width: 100%; height: 100%; padding: 9%; font-weight: 800; line-height: 1.12; overflow-wrap: anywhere; overflow: hidden; }
@@ -85,12 +85,12 @@ p { margin: 0; }
 .ptag + .ptag { left: auto; right: 0; border-radius: 9px 0 0 0; }
 
 /* ---- A box turned spine out ---- */
-.sd { flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0 10px; border-radius: 7px; background-image: linear-gradient(90deg, #0005, #fff3 22%, #0000 50%, #0004); box-shadow: 3px 5px 8px #0008; }
+.sd { flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0 10px; border-radius: 2px; background-image: linear-gradient(90deg, #0005, #fff3 22%, #0000 50%, #0004); box-shadow: 3px 5px 8px #0008; }
 .sd b { flex: 1; min-height: 0; margin-bottom: 9px; font-size: 13px; line-height: 15px; font-weight: 700; overflow: hidden; white-space: normal; max-width: 30px; text-overflow: clip; }
 .hh { font-size: 13px; font-weight: 800; white-space: nowrap; line-height: 1; }
 .star { width: 27px; height: 27px; margin: -4px 0 8px; border-radius: 50%; display: grid; place-items: center; flex: none; background: conic-gradient(from 20deg, #ffe9a3, #f0ac2e, #fff3c4, #e79c1c, #ffe08a, #f4b73d, #ffe9a3); }
-.pop { position: absolute; left: 100%; top: 0; bottom: 0; overflow: hidden; border-radius: 2px 12px 12px 2px; opacity: 0; pointer-events: none; transform-origin: left; transform: perspective(900px) rotateY(75deg); transition: transform .2s ease-out, opacity .1s; }
-.pop.flip { left: auto; right: 100%; transform-origin: right; transform: perspective(900px) rotateY(-75deg); border-radius: 12px 2px 2px 12px; }
+.pop { position: absolute; left: 100%; top: 0; bottom: 0; overflow: hidden; opacity: 0; pointer-events: none; transform-origin: left; transform: perspective(900px) rotateY(75deg); transition: transform .2s ease-out, opacity .1s; border-radius: 0 12px 12px 0; }
+.pop.flip { left: auto; right: 100%; transform-origin: right; transform: perspective(900px) rotateY(-75deg); border-radius: 12px 0 0 12px; }
 .sd:hover, .sd:focus-visible { transform: translateY(-12px); z-index: 6; }
 .sd:hover .pop, .sd:focus-visible .pop { opacity: 1; transform: none; }
 
@@ -113,10 +113,10 @@ p { margin: 0; }
 .game-col { min-width: 0; flex: 1 1 380px; max-width: 600px; }
 .edit-col { max-width: 690px; display: flex; flex-direction: column; gap: 20px; }
 .big { position: relative; transform-style: preserve-3d; transform: rotateY(var(--ry, 30deg)) rotateX(var(--rx, 0deg)); transition: transform .18s ease-out; }
-.big-art, .big-blk { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 2px 14px 14px 2px; }
+.big-art, .big-blk { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 0 14px 14px 0; }
 .big-blk { font-size: 40px; }
 .big-seal { right: -14px; top: -14px; width: 64px; height: 64px; font-size: 16px; }
-.bs { position: absolute; right: 100%; top: 0; height: 100%; transform-origin: right; transform: rotateY(-90deg); display: flex; flex-direction: column; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 0; border-radius: 6px 0 0 6px; overflow: hidden; }
+.bs { position: absolute; right: 100%; top: 0; height: 100%; transform-origin: right; transform: rotateY(-90deg); display: flex; flex-direction: column; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 0; border-radius: 0; overflow: hidden; }
 .bs b { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 24px; font-weight: 800; line-height: 1; white-space: nowrap; }
 .bs .bs-title { flex: 1; min-height: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .big-score { font-size: 72px; font-weight: 900; line-height: 1; min-height: 72px; display: flex; align-items: center; }
@@ -240,8 +240,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .np.aim .np-line .cv, .np.aim .np-line .sd { box-shadow: 0 0 0 3px #fff; }
 .np-text .np-name { margin: 3px 0 8px; }
 
-/* Scrolling: shelves off screen aren't drawn until they come near. */
-.cab > section { content-visibility: auto; contain-intrinsic-size: auto 260px; }
 
 /* One game playing in a narrow window: the tools wrap onto a line above, so
    the box keeps standing on the cabinet. */
