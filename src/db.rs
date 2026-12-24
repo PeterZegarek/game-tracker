@@ -344,8 +344,8 @@ impl Db {
         let order = match status {
             Status::Backlog => "backlog_pos IS NULL, backlog_pos, id",
             Status::Finished => "rating IS NULL, rating DESC, rank_in_score, title COLLATE NOCASE",
-            // Newest start first; games with no start date go last.
-            Status::Playing => "start_date IS NULL, start_date DESC, id DESC",
+            // Newest start last, where the next one goes. Games with no start date go first.
+            Status::Playing => "start_date IS NOT NULL, start_date, id",
             // The order you dragged them into, with newcomers in front.
             _ => "backlog_pos IS NOT NULL, backlog_pos, updated_at DESC, id DESC",
         };
@@ -415,7 +415,9 @@ impl Db {
 
         // Sort positions always come from the database, not from `game`: an
         // edit panel opened before a drag or Up/Down holds stale positions.
-        let mut backlog_pos = old.backlog_pos.filter(|_| game.status == old.status);
+        // A finished game only has a place on the Not rated shelf.
+        let same_list = game.status == old.status && (game.status != Status::Finished || game.rating == old.rating);
+        let mut backlog_pos = old.backlog_pos.filter(|_| same_list);
         if game.status == Status::Backlog && backlog_pos.is_none() {
             backlog_pos = Some(next_position(&conn, SortColumn::Backlog, None)?);
         }
@@ -532,7 +534,8 @@ impl Db {
     /// Finished games with no score yet: the tray under the wall.
     pub fn unrated_finished(&self) -> DbResult<Vec<Game>> {
         self.query(
-            &format!("{SELECT_GAME} WHERE status = 'finished' AND rating IS NULL ORDER BY updated_at DESC"),
+            &format!("{SELECT_GAME} WHERE status = 'finished' AND rating IS NULL
+                 ORDER BY backlog_pos IS NOT NULL, backlog_pos, updated_at DESC, id DESC"),
             [],
         )
     }
@@ -558,7 +561,12 @@ impl Db {
             }
             self.update(&game)?;
         }
-        let Some(score) = score else { return Ok(()) };
+        let Some(score) = score else {
+            let mut ids: Vec<i64> = self.unrated_finished()?.into_iter().map(|g| g.id).filter(|g| *g != id).collect();
+            let index = before.and_then(|b| ids.iter().position(|x| *x == b)).unwrap_or(ids.len());
+            ids.insert(index, id);
+            return self.reorder(SortColumn::Backlog, &ids);
+        };
         let mut ids: Vec<i64> = self
             .ranked()?
             .into_iter()
@@ -790,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn now_playing_is_newest_start_first() {
+    fn now_playing_is_newest_start_last() {
         let db = temp_db();
         let old = add(&db, "Old", Status::Playing);
         let undated = add(&db, "Undated", Status::Playing);
@@ -802,7 +810,7 @@ mod tests {
         // Editing a game must not move it.
         conn.execute("UPDATE games SET updated_at = '2099-01-01' WHERE id = ?1", [old]).unwrap();
         let ids: Vec<i64> = db.by_status(Status::Playing).unwrap().iter().map(|g| g.id).collect();
-        assert_eq!(ids, [new, old, undated]);
+        assert_eq!(ids, [undated, old, new]);
     }
 
     #[test]
@@ -847,14 +855,28 @@ mod tests {
     }
 
     #[test]
+    fn unrated_games_keep_the_order_you_drag() {
+        let db = temp_db();
+        let ids: Vec<i64> = ["A", "B", "C"].iter().map(|t| add(&db, t, Status::Finished)).collect();
+        let order = || db.unrated_finished().unwrap().iter().map(|g| g.id).collect::<Vec<_>>();
+        assert_eq!(order(), [ids[2], ids[1], ids[0]]);
+        db.place_in_score(ids[0], None, Some(ids[1])).unwrap();
+        assert_eq!(order(), [ids[2], ids[0], ids[1]]);
+        // A scored game dragged down lands where it was dropped.
+        db.place_in_score(ids[2], Some(8), None).unwrap();
+        db.place_in_score(ids[2], None, Some(ids[1])).unwrap();
+        assert_eq!(order(), [ids[0], ids[2], ids[1]]);
+    }
+
+    #[test]
     fn typical_times_need_enough_reports() {
         let db = temp_db();
         let id = add(&db, "Monster Hunter: World", Status::Backlog);
         let hours = |db: &Db| crate::ui::typical_hours(&db.get(id).unwrap().unwrap());
         let ttb = |count| TimeToBeat { normally: Some(198 * 3600), count, ..Default::default() };
-        db.set_time_to_beat(id, &ttb(Some(9))).unwrap();
+        db.set_time_to_beat(id, &ttb(Some(4))).unwrap();
         assert_eq!(hours(&db), None);
-        db.set_time_to_beat(id, &ttb(Some(10))).unwrap();
+        db.set_time_to_beat(id, &ttb(Some(5))).unwrap();
         assert_eq!(hours(&db), Some(198.0));
         // Your own estimate wins either way.
         let mut game = db.get(id).unwrap().unwrap();

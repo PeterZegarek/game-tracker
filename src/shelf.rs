@@ -71,6 +71,31 @@ pub fn pack(items: &[Item], height: f64, width: f64, gap: f64) -> Vec<Vec<Spot>>
     (0..=items.len()).rev().map(lay).find(|rows| rows.len() <= fewest).unwrap_or_default()
 }
 
+/// Now playing: like `pack`, but the first ones turn, so the games started last
+/// keep facing out. `end` is room kept after the last box for the dashed spot.
+pub fn pack_newest(items: &[Item], height: f64, width: f64, gap: f64, end: f64) -> Vec<Vec<Spot>> {
+    let cover = cover_width(height);
+    let n = items.len();
+    let lay = |k: usize| {
+        let mut rows: Vec<Vec<Spot>> = vec![Vec::new()];
+        let mut x = 0.0;
+        for (index, item) in items.iter().enumerate() {
+            let front = index + k >= n;
+            let w = if front { spine_width(item.hours) + cover + gap } else { side_width(item.hours) + SIDE_GAP };
+            let after = if index + 1 == n { end } else { 0.0 };
+            if x + w + after > width && x > 0.0 {
+                rows.push(Vec::new());
+                x = 0.0;
+            }
+            rows.last_mut().unwrap().push(Spot { index, front, flip: x + w + cover > width });
+            x += w;
+        }
+        rows
+    };
+    let fewest = lay(n.min(3)).len();
+    (0..=n).rev().map(lay).find(|rows| rows.len() <= fewest).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +135,16 @@ mod tests {
             let order: Vec<usize> = rows.concat().iter().map(|s| s.index).collect();
             assert_eq!(order, (0..n).collect::<Vec<_>>());
         }
+    }
+
+    #[test]
+    fn now_playing_turns_the_oldest_and_keeps_room_for_the_next() {
+        let at = |n| pack_newest(&games(n), 150.0, 1300.0, 16.0, 120.0);
+        assert_eq!(shape(&at(7)), [(7, 0)]);
+        let ten = at(10);
+        assert_eq!(ten.len(), 1);
+        assert!(!ten[0][0].front && ten[0][9].front);
+        assert_eq!(shape(&at(0)), [(0, 0)]);
     }
 
     #[test]

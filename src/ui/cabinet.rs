@@ -1,10 +1,10 @@
 //! The cabinet the Rankings and Backlog pages share: game boxes standing on
-//! glass shelves, the shelf edge that carries the score, and what you're
-//! playing now on top.
+//! glass shelves, the shelf edge that carries the score, and the small case
+//! for what you're playing now.
 
 use dioxus::prelude::*;
 
-use super::{AppState, Modal, Rating, View, format_date};
+use super::{AppState, Modal, Rating, format_date};
 use crate::config::RatingDisplay;
 use crate::cover_color::{self, NEUTRAL};
 use crate::covers;
@@ -94,7 +94,7 @@ pub fn count_text(n: usize) -> String {
 
 /// Fewest people whose times make a believable average. With less, one odd
 /// report can put a 45 hour game at 198.
-pub const ENOUGH_REPORTS: i64 = 10;
+pub const ENOUGH_REPORTS: i64 = 5;
 
 /// IGDB's time to beat in hours, when enough people reported one. Games whose
 /// number of reports isn't known yet keep theirs until it is.
@@ -252,6 +252,7 @@ pub fn GameBox(
     };
 
     let common_class = class.clone();
+    let tags = [game.is_dlc.then_some("DLC"), tag.as_deref()].into_iter().flatten().collect::<Vec<_>>().join("|");
     let body = if spot.front {
         let spine = shelf::spine_width(hours);
         let number = (spine * 0.55).clamp(16.0, 20.0);
@@ -304,6 +305,11 @@ pub fn GameBox(
             draggable: "false",
             "data-box": "{id}",
             "data-drag": if drag { Some("") } else { None },
+            // What drag.js needs to draw this box again.
+            "data-sp": shelf::spine_width(hours),
+            "data-sw": shelf::side_width(hours),
+            "data-color": "{color}",
+            "data-tags": "{tags}",
             onclick: move |_| match on_pick {
                 Some(pick) => pick.call(id),
                 None => state.selected.set(Some(id)),
@@ -353,8 +359,10 @@ pub fn Shelf(
     let rows = shelf::pack(&items, height, sizes.room, sizes.gap);
     let row_count = rows.len();
     let open = !games.is_empty();
-    let top = if open { if base_height > 180.0 { 34 } else { 28 } } else { 0 };
+    let top = if base_height > 180.0 { 34 } else { 28 };
     let right = (sizes.pad - sizes.gap).max(0.0);
+    let pad_line = |top: i32| format!("padding: {top}px {right}px 0 {}px", sizes.pad);
+    let open_line = line_style.clone().unwrap_or_else(|| pad_line(top));
     let color = games.first().map(color_of).unwrap_or_else(|| NEUTRAL.to_string());
     let lip = if bright.unwrap_or(false) && open { "b0" } else if open { "80" } else { "38" };
     let (a, b, base) = if open { ("38", "14", "17") } else { ("10", "08", "0c") };
@@ -407,7 +415,12 @@ pub fn Shelf(
     rsx! {
         section {
             class,
+            // The shelf's measurements, for drag.js.
             "data-drop": shelf.drop_name(),
+            "data-h": height,
+            "data-room": sizes.room,
+            "data-gap": sizes.gap,
+            "data-line": open_line,
             "aria-label": "{name}",
             // Where flight.js lands a finished game.
             "data-ranked": if matches!(shelf, ShelfKey::Score(_) | ShelfKey::Unrated) { Some("") } else { None },
@@ -421,7 +434,7 @@ pub fn Shelf(
                         }
                         div {
                             class: "line",
-                            style: line_style.clone().unwrap_or_else(|| format!("padding: {top}px {right}px 0 {}px", sizes.pad)),
+                            style: line_style.clone().unwrap_or_else(|| pad_line(if open { top } else { 0 })),
                             if r == 0 && games.is_empty() {
                                 if let Some(empty) = &empty {
                                     {empty}
@@ -479,6 +492,16 @@ pub fn score_label(score: i64, display: RatingDisplay) -> Element {
 
 pub const PAUSED_TEXT: &str = "Paused. It's on the Paused shelf.";
 
+/// "about 93 hours", or "about 93 hours for 3 of them" when some have no time.
+pub fn typical_total(games: &[Game]) -> Option<String> {
+    let times: Vec<f64> = games.iter().filter_map(|g| SpineHours::Typical.of(g)).collect();
+    if times.is_empty() {
+        return None;
+    }
+    let total = total_hours_text(times.iter().sum());
+    Some(if times.len() < games.len() { format!("about {total} for {} of them", times.len()) } else { format!("about {total}") })
+}
+
 /// How much each now-playing game shows, from how much room it gets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Detail {
@@ -488,19 +511,26 @@ pub enum Detail {
     Name,
     /// Just the boxes, packed like any shelf.
     Boxes,
+    /// A narrow window: a few games below each other, with everything.
+    Stack,
 }
 
-/// With two or more games: the gap between them, the width each one gets,
-/// and how much it shows. `inner` is the row's width, `height` the box height.
-pub fn playing_detail(n: usize, inner: f64, height: f64, slot: bool) -> (f64, f64, Detail) {
+/// Width of the dashed spot after the games you're playing.
+const SPOT: f64 = 112.0;
+
+/// The gap between the games, the width each one gets, and how much it shows.
+/// `spine` is the widest spine among them.
+pub fn playing_detail(n: usize, sizes: Sizes, spine: f64) -> (f64, f64, Detail) {
     let gap = if n > 3 { 16.0 } else { 24.0 };
-    let slot = if slot { 136.0 } else { 0.0 };
-    let n = n.max(1) as f64;
-    let room = ((inner - slot - gap * (n - 1.0)) / n).min(470.0);
-    let spare = room - 0.75 * height - 50.0;
-    let detail = if spare >= 188.0 {
+    let inner = sizes.room - sizes.gap;
+    let count = n.max(1) as f64;
+    let room = ((inner - SPOT - 24.0 - gap * (count - 1.0)) / count).min(470.0);
+    let spare = room - 0.75 * sizes.playing_height() - spine - 16.0;
+    let detail = if inner < 560.0 && n < 4 {
+        Detail::Stack
+    } else if spare >= 188.0 {
         Detail::Full
-    } else if spare >= 110.0 {
+    } else if spare >= 104.0 {
         Detail::Name
     } else {
         Detail::Boxes
@@ -508,51 +538,29 @@ pub fn playing_detail(n: usize, inner: f64, height: f64, slot: bool) -> (f64, f6
     (gap, room, detail)
 }
 
-/// The now-playing row's width for a cabinet width, from the page's CSS
-/// margins and padding. Used until the row reports its own width, so the first
-/// frame already has the right layout.
-pub fn playing_width(case: f64) -> f64 {
-    let mut vw = case + 64.0;
-    for _ in 0..3 {
-        vw = case + 2.0 * (0.022 * vw).clamp(10.0, 32.0);
-    }
-    case - 2.0 * (0.05 * vw).clamp(30.0, 68.0)
-}
-
-/// What you're playing now, standing on top of the cabinet, with the page's
-/// tools on the right.
+/// What you're playing now, in a small case of its own on Backlog & lists.
+/// Dropping a game on it starts the game.
 #[component]
-pub fn NowPlaying(
-    games: Vec<Game>,
-    sizes: Sizes,
-    /// On Backlog & lists, dropping a game here starts it.
-    accepts_drop: bool,
-    tools: Element,
-) -> Element {
+pub fn NowPlaying(games: Vec<Game>, sizes: Sizes) -> Element {
     let mut state = use_context::<AppState>();
     let platforms = state.platforms();
     let hours_on = !state.config.read().hide_hours;
     let height = sizes.playing_height();
-    let has_backlog = state.db().by_status(Status::Backlog).is_ok_and(|b| !b.is_empty());
-    let few = games.len() < 3 && has_backlog;
-    let many = games.len() >= 2;
-    // The row's own width, measured, so the games can share it.
-    let mut inner = use_signal(|| playing_width(*state.case_width.peek()));
     let n = games.len();
-    let (gap, room, detail) = playing_detail(n, *inner.read(), height, few);
-    let class = if many { "np np-many" } else { "np" };
+    let hours_of = move |g: &Game| if hours_on { SpineHours::Typical.of(g) } else { None };
+    let spine = games.iter().map(|g| shelf::spine_width(hours_of(g))).fold(13.0, f64::max);
+    let (gap, room, detail) = playing_detail(n, sizes, spine);
 
     use_drop(ShelfKey::Playing, move |(id, _)| {
         let title = state.db().get(id).ok().flatten().map(|g| g.title).unwrap_or_default();
         state.write(state.db().place_in_status(id, Status::Playing, None));
         state.notify(format!("Now playing {title}"));
     });
-    let drop_name = accepts_drop.then(|| ShelfKey::Playing.drop_name());
     let pause = move |id: i64| {
         state.write(state.db().set_status(id, Status::Paused));
         state.notify(PAUSED_TEXT);
     };
-    let meta_of = move |game: &Game, with_hours: bool| {
+    let meta_of = move |game: &Game| {
         let mut meta = Vec::new();
         if let Some(tag) = game.owned_on.iter().find_map(|p| platforms.tag(*p)) {
             meta.push(crate::platforms::everyday_name(&tag.platform));
@@ -560,152 +568,78 @@ pub fn NowPlaying(
         if let Some(start) = &game.start_date {
             meta.push(format!("started {}", format_date(start)));
         }
-        if with_hours && let Some(h) = typical_hours(game) {
-            meta.push(format!("about {} long", total_hours_text(h)));
-        }
         meta.join(", ")
     };
-    let hours_of = move |g: &Game| if hours_on { SpineHours::Typical.of(g) } else { None };
-    let slot_button = rsx! {
-        button { class: "slot", onclick: move |_| state.view.set(View::Lists), "Start something from your backlog" }
-    };
 
-    // One game: exactly as before.
-    if !many {
-        return rsx! {
-            section { class, "aria-label": "Now playing", "data-drop": drop_name,
-                for game in games {
-                    {
-                        let id = game.id;
-                        let meta = meta_of(&game, true);
-                        let hours = hours_of(&game);
-                        rsx! {
-                            div { key: "{id}", class: "np-game",
-                                GameBox {
-                                    game: game.clone(),
-                                    height,
-                                    spot: Spot { index: 0, front: true, flip: false },
-                                    hours,
-                                    kind: SpineHours::Typical,
-                                    margin: 10.0,
-                                    drag: true,
-                                }
-                                div { class: "np-text",
-                                    div { class: "soft", "Now playing" }
-                                    h3 { "{game.title}" }
-                                    if !meta.is_empty() {
-                                        div { class: "soft np-meta", "{meta}" }
-                                    }
-                                    div { class: "row",
-                                        button { class: "btn pri", onclick: move |_| state.modal.set(Some(Modal::Finish(id))), "Finished" }
-                                        button { class: "btn", onclick: move |_| pause(id), "Pause" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if few {
-                    {slot_button}
-                }
-                span { class: "fill" }
-                div { class: "row tools", {tools} }
-            }
-        };
+    let mut info = count_text(n);
+    if hours_on && let Some(total) = typical_total(&games) {
+        info = format!("{info}, {total}");
     }
+    // The games' colors glow softly from below and tint the shelf edge.
+    let lit = games.len().min(6) as f64;
+    let glow: Vec<String> = games
+        .iter()
+        .take(6)
+        .enumerate()
+        .map(|(i, g)| {
+            let i = i as f64;
+            let x = if n > 3 { (i + 0.5) / lit * 88.0 } else { 8.0 + i * 33.0 };
+            format!("radial-gradient({:.1}% 100% at {x:.1}% 100%, {}4d, transparent 72%)", 70.0 / lit + 14.0, color_of(g))
+        })
+        .collect();
+    let glow = if glow.is_empty() { "linear-gradient(transparent, transparent)".to_string() } else { glow.join(", ") };
+    let lip: Vec<String> = games.iter().chain(games.last()).map(|g| format!("color-mix(in srgb, {} 45%, #fff)", color_of(g))).collect();
+    let lip = if lip.is_empty() { "#fff9, #fff9".to_string() } else { lip.join(", ") };
 
-    // Boxes only: the same packing as any shelf, so the ones started longest
-    // ago turn first and a second row opens when that isn't enough.
+    // Boxes only: the ones started longest ago turn first, and a second row
+    // opens when that isn't enough.
     let rows = if detail == Detail::Boxes {
         let items: Vec<Item> = games.iter().map(|g| Item { hours: hours_of(g), keep_front: false }).collect();
-        shelf::pack(&items, height, *inner.read() + 16.0, 16.0)
+        shelf::pack_newest(&items, height, sizes.room - sizes.gap + 16.0, 16.0, SPOT + 8.0)
     } else {
-        Vec::new()
+        vec![(0..n).map(|index| Spot { index, front: true, flip: false }).collect()]
     };
-    let last = rows.len().saturating_sub(1);
-    let list_style = format!("gap: {gap}px");
-    let item_style = format!("width: {}px", room.floor());
+    let last = rows.len() - 1;
+    let line_gap = if detail == Detail::Boxes { 0.0 } else { gap };
+    let game_width = if detail == Detail::Stack { "width: 100%".to_string() } else { format!("width: {}px", room.floor()) };
 
     rsx! {
         section {
-            class,
+            class: if detail == Detail::Stack { "now stack" } else { "now" },
             "aria-label": "Now playing",
-            "data-drop": drop_name,
-            div { class: "np-head",
-                h2 { "Now playing" }
-                if n >= 5 {
-                    span { class: "soft np-count", "{n} games" }
-                }
-                span { class: "fill" }
-                div { class: "row tools", {tools} }
-            }
-            div {
-                class: "np-body",
-                onresize: move |e: Event<ResizeData>| {
-                    if let Ok(size) = e.get_content_box_size() {
-                        let w = size.width.round();
-                        if (w - *inner.peek()).abs() > 1.0 {
-                            inner.set(w);
-                        }
-                    }
-                },
-                if detail == Detail::Boxes {
-                    for (r, row) in rows.iter().enumerate() {
-                        div { key: "row-{r}", class: "np-line",
-                            for spot in row.iter().copied() {
-                                {
-                                    let game = games[spot.index].clone();
-                                    let hours = hours_of(&game);
-                                    let margin = if spot.front { 16.0 } else { shelf::SIDE_GAP };
-                                    rsx! {
-                                        GameBox {
-                                            key: "{game.id}",
-                                            game,
-                                            height,
-                                            spot,
-                                            hours,
-                                            kind: SpineHours::Typical,
-                                            margin,
-                                            drag: true,
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if r < last {
-                            div { key: "board-{r}", class: "np-board" }
-                        }
-                    }
-                } else {
-                    div { class: if n > 3 { "np-list tight" } else { "np-list" }, style: "{list_style}",
-                        for game in games.iter().cloned() {
-                            {
-                                let id = game.id;
-                                let meta = meta_of(&game, false);
-                                let hours = hours_of(&game);
+            "data-drop": ShelfKey::Playing.drop_name(),
+            style: "--glow: {glow}; --lip: linear-gradient(90deg, {lip}); --pad: {sizes.pad}px",
+            for (r, row) in rows.into_iter().enumerate() {
+                div { key: "row-{r}", class: "now-line", style: "gap: {line_gap}px",
+                    for spot in row {
+                        {
+                            let game = games[spot.index].clone();
+                            let id = game.id;
+                            let hours = hours_of(&game);
+                            let title = game.title.clone();
+                            let meta = meta_of(&game);
+                            let margin = match detail {
+                                Detail::Boxes if spot.front => 16.0,
+                                Detail::Boxes => shelf::SIDE_GAP,
+                                _ => 6.0,
+                            };
+                            let gamebox = rsx! {
+                                GameBox { key: "{id}", game, height, spot, hours, kind: SpineHours::Typical, margin, drag: true }
+                            };
+                            if detail == Detail::Boxes {
+                                gamebox
+                            } else {
                                 rsx! {
-                                    div { key: "{id}", class: "np-game", style: "{item_style}",
-                                        GameBox {
-                                            game: game.clone(),
-                                            height,
-                                            spot: Spot { index: 0, front: true, flip: false },
-                                            hours,
-                                            kind: SpineHours::Typical,
-                                            margin: 10.0,
-                                            drag: true,
-                                        }
+                                    div { key: "{id}", class: "np-game", style: "{game_width}",
+                                        {gamebox}
                                         div { class: "np-text",
-                                            if detail == Detail::Full {
-                                                h3 { "{game.title}" }
-                                                if !meta.is_empty() {
-                                                    div { class: "soft np-meta", "{meta}" }
-                                                }
-                                            } else {
-                                                h3 { class: "np-name", "{game.title}" }
+                                            h3 { class: if detail == Detail::Name { "np-name" } else { "" }, "{title}" }
+                                            if detail != Detail::Name && !meta.is_empty() {
+                                                div { class: "soft np-meta", "{meta}" }
                                             }
                                             div { class: "row np-buttons",
                                                 button { class: "btn pri", onclick: move |_| state.modal.set(Some(Modal::Finish(id))), "Finished" }
-                                                if detail == Detail::Full {
+                                                if detail != Detail::Name {
                                                     button { class: "btn", onclick: move |_| pause(id), "Pause" }
                                                 }
                                             }
@@ -714,11 +648,20 @@ pub fn NowPlaying(
                                 }
                             }
                         }
-                        if few {
-                            {slot_button}
-                        }
+                    }
+                    if r == last {
+                        div { class: "spot", style: "width: {SPOT}px; height: {height}px", span { "Drag a game here to start it" } }
                     }
                 }
+                if r < last {
+                    div { key: "strip-{r}", class: "now-strip" }
+                }
+            }
+            div { class: "now-edge",
+                b { "Now playing" }
+                span { class: "np-info", "{info}" }
+                span { class: "fill" }
+                HoursSwitch {}
             }
         }
     }
@@ -765,25 +708,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn now_playing_starts_from_the_cabinet_width() {
-        // 1440 wide: the cabinet is 1376 and the row 1240.
-        assert_eq!(playing_width(1376.0), 1240.0);
-        // 1000 wide: margins 22 and padding 50.
-        assert!((playing_width(956.0) - 856.0).abs() < 0.5);
-    }
-
-    #[test]
     fn now_playing_shows_less_as_it_fills() {
-        // 1440 wide: the row is about 1240 wide and boxes are 168 high.
-        assert_eq!(playing_detail(3, 1240.0, 168.0, false).2, Detail::Full);
-        assert_eq!(playing_detail(4, 1240.0, 168.0, false).2, Detail::Name);
-        assert_eq!(playing_detail(10, 1240.0, 168.0, false).2, Detail::Boxes);
-        // Two games never get more than 470 each.
-        assert_eq!(playing_detail(2, 1800.0, 168.0, false).1, 470.0);
-        // The dashed slot takes room too.
-        let (gap, room, _) = playing_detail(2, 1000.0, 132.0, true);
-        assert_eq!(gap, 24.0);
-        assert_eq!(room, (1000.0 - 136.0 - 24.0) / 2.0);
+        let detail = |n, case| playing_detail(n, Sizes::new(case), 31.0).2;
+        // 1440 wide.
+        assert_eq!(detail(2, 1376.0), Detail::Full);
+        assert_eq!(detail(4, 1376.0), Detail::Name);
+        assert_eq!(detail(10, 1376.0), Detail::Boxes);
+        assert_eq!(detail(2, 560.0), Detail::Stack);
+        // One game never gets more than 470.
+        assert_eq!(playing_detail(1, Sizes::new(1800.0), 31.0).1, 470.0);
     }
 
     #[test]

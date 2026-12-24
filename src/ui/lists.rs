@@ -1,10 +1,11 @@
-//! Backlog & lists: the same cabinet, with a shelf per status. The backlog
+//! Backlog & lists: what you're playing now, then the same cabinet with a
+//! shelf per status. The backlog
 //! keeps its priority order (next up on the left). Drag a game to another
 //! shelf to change its status, or onto now playing to start it.
 
 use dioxus::prelude::*;
 
-use super::cabinet::{Cabinet, HoursSwitch, NowPlaying, Shelf, ShelfKey, Sizes, SpineHours, count_text, total_hours_text};
+use super::cabinet::{Cabinet, NowPlaying, Shelf, ShelfKey, Sizes, SpineHours, count_text, typical_total};
 use super::AppState;
 use crate::db::{Game, Status};
 use crate::platforms::everyday_name;
@@ -41,19 +42,14 @@ pub fn ListsView() -> Element {
 
     rsx! {
         h1 { class: "vh", "Backlog and lists" }
-        NowPlaying { games: playing, sizes, accepts_drop: true, tools: rsx! { HoursSwitch {} } }
+        NowPlaying { games: playing, sizes }
         Cabinet {
             for (status, base, hint) in shelves {
                 {
                     let games = state.check(db.by_status(status)).unwrap_or_default();
                     let mut info = count_text(games.len());
-                    let times: Vec<f64> = games.iter().filter_map(|g| SpineHours::Typical.of(g)).collect();
-                    let typical: f64 = times.iter().sum();
-                    if status == Status::Backlog && hours_on && typical > 0.0 {
-                        info = format!("{info}, about {}", total_hours_text(typical));
-                        if times.len() < games.len() {
-                            info = format!("{info} for {} of them", times.len());
-                        }
+                    if status == Status::Backlog && hours_on && let Some(total) = typical_total(&games) {
+                        info = format!("{info}, {total}");
                     }
                     let tags: Vec<(i64, String)> = games.iter().filter_map(tag_of).collect();
                     rsx! {

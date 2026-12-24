@@ -18,6 +18,8 @@ struct Pending {
     choices: Vec<i64>,
     /// None of your platforms run it.
     wishlist_only: bool,
+    /// "2024, plays on PC", under the name.
+    note: String,
 }
 
 #[component]
@@ -81,7 +83,7 @@ pub fn AddGame() -> Element {
 
     // Picks a result: works out which of your platforms can run it and
     // pre-selects the game's own platform when you have it.
-    let select = use_callback(move |game: NewGame| {
+    let select = use_callback(move |(game, note): (NewGame, String)| {
         let platforms = state.platforms();
         {
             let runs: Vec<i64> = platforms.can_run(&game.catalog_platforms).iter().map(|t| t.platform.igdb_id).collect();
@@ -95,7 +97,10 @@ pub fn AddGame() -> Element {
                 // An earlier pick could only be wishlisted; this one can be played.
                 status.set(Status::Backlog);
             }
-            pending.set(Some(Pending { game, choices: runs, wishlist_only }));
+            if let Some(id) = game.igdb_id {
+                document::eval(&REACH_JS.replace("ID", &id.to_string()));
+            }
+            pending.set(Some(Pending { game, choices: runs, wishlist_only, note }));
         }
     });
 
@@ -166,13 +171,13 @@ pub fn AddGame() -> Element {
     let add_by_hand = move |title: String| {
         let title = title.trim().to_string();
         if !title.is_empty() {
-            select.call(NewGame { title, ..Default::default() });
+            select.call((NewGame { title, ..Default::default() }, "Added by hand".to_string()));
         }
     };
 
     rsx! {
         div {
-            class: "ov",
+            class: "ov add-ov",
             tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
@@ -180,7 +185,8 @@ pub fn AddGame() -> Element {
             style: "background: #0f0e11",
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
-                    close();
+                    // The bar first, then the page.
+                    if pending.peek().is_some() { pending.set(None) } else { close() }
                 }
             },
             div { class: "sheet add-sheet",
@@ -237,16 +243,8 @@ pub fn AddGame() -> Element {
                                     owned_on: Vec::new(),
                                     catalog_platforms: ids,
                                 };
-                                // A stand-in so the result can be drawn as a box. The
-                                // real color comes once it's added.
-                                let shown = Game {
-                                    id: -result.igdb_id,
-                                    igdb_id: Some(result.igdb_id),
-                                    title: result.title.clone(),
-                                    cover_url: result.cover_url.clone(),
-                                    release_year: result.release_year,
-                                    ..blank_game()
-                                };
+                                let shown = stand_in(&new_game);
+                                let picked_note = note.clone();
                                 let extra = picked.map(|p| if p == result.igdb_id { "up".to_string() } else { "rest".to_string() });
                                 let _ = playable;
                                 rsx! {
@@ -267,7 +265,7 @@ pub fn AddGame() -> Element {
                                                     } else if picked == Some(new_game.igdb_id.unwrap_or_default()) {
                                                         pending.set(None);
                                                     } else {
-                                                        select.call(new_game.clone());
+                                                        select.call((new_game.clone(), picked_note.clone()));
                                                     }
                                                 },
                                             }
@@ -287,73 +285,92 @@ pub fn AddGame() -> Element {
                     }
                 }
 
-                if let Some(p) = pending() {
-                    section { class: "add-pick",
-                        h2 { style: "font-size: 28px", "{p.game.title}" }
-                        div { class: "f", "Put it in",
-                            div { class: "row", role: "group", "aria-label": "Put it in",
-                                for st in Status::ALL.into_iter().filter(|st| !p.wishlist_only || *st == Status::Wishlist) {
-                                    button {
-                                        class: if status() == st { "btn on" } else { "btn" },
-                                        "aria-pressed": if status() == st { "true" } else { "false" },
-                                        onclick: move |_| status.set(st),
-                                        "{st.label()}"
-                                    }
+                div { class: "row add-hand",
+                    span { class: "soft", "Not in the catalog?" }
+                    if typed.chars().count() >= 2 {
+                        button { class: "btn", onclick: move |_| add_by_hand(query()), "Add \u{201c}{typed}\u{201d} by hand" }
+                    } else {
+                        input {
+                            class: "add-hand-input",
+                            "aria-label": "Title to add by hand",
+                            placeholder: "Title",
+                            value: "{manual_title}",
+                            oninput: move |e| manual_title.set(e.value()),
+                            onkeydown: move |e: KeyboardEvent| {
+                                if e.key() == Key::Enter {
+                                    add_by_hand(manual_title());
+                                }
+                            },
+                        }
+                        button { class: "btn", onclick: move |_| add_by_hand(manual_title()), "Add by hand" }
+                    }
+                }
+            }
+            if let Some(p) = pending() {
+                // At the end of the page and stuck to the window's bottom, so
+                // the last results can always scroll above it.
+                section { class: "pickbar", "aria-label": "Add {p.game.title}",
+                    div { class: if p.game.igdb_id.is_some() { "choose" } else { "choose plainly" },
+                        if p.game.igdb_id.is_some() {
+                            div { class: "tray-box", "aria-hidden": "true", inert: true,
+                                GameBox {
+                                    game: stand_in(&p.game),
+                                    height: 124.0,
+                                    spot: Spot { index: 0, front: true, flip: false },
+                                    kind: SpineHours::Mine,
+                                    margin: 0.0,
+                                    drag: false,
+                                    on_pick: |_| {},
                                 }
                             }
                         }
-                        if p.wishlist_only {
-                            p { class: "soft", "None of your platforms run this, so it goes on the wishlist." }
+                        div { class: "tray-name",
+                            h2 { "{p.game.title}" }
+                            p { class: "soft", "{p.note}" }
                         }
-                        if status() != Status::Wishlist && !p.choices.is_empty() {
-                            div { class: "f", "I own it on",
-                                div { class: "row", role: "group", "aria-label": "I own it on",
-                                    for pid in p.choices.clone() {
-                                        if let Some(tag) = platforms.tag(pid) {
-                                            button {
-                                                key: "{pid}",
-                                                class: if owned_on().contains(&pid) { "btn on" } else { "btn" },
-                                                "aria-pressed": if owned_on().contains(&pid) { "true" } else { "false" },
-                                                onclick: move |_| {
-                                                    let mut list = owned_on();
-                                                    if let Some(i) = list.iter().position(|x| *x == pid) {
-                                                        list.remove(i);
-                                                    } else {
-                                                        list.push(pid);
-                                                    }
-                                                    owned_on.set(list);
-                                                },
-                                                "{everyday_name(&tag.platform)}"
+                        div { class: "tray-set",
+                            div { class: "f", "Put it in",
+                                div { class: "row", role: "group", "aria-label": "Put it in",
+                                    for st in Status::ALL.into_iter().filter(|st| !p.wishlist_only || *st == Status::Wishlist) {
+                                        button {
+                                            class: if status() == st { "btn on" } else { "btn" },
+                                            "aria-pressed": if status() == st { "true" } else { "false" },
+                                            onclick: move |_| status.set(st),
+                                            "{st.label()}"
+                                        }
+                                    }
+                                }
+                            }
+                            if !p.choices.is_empty() {
+                                // Keeps its room on the wishlist, so the bar doesn't jump.
+                                div { class: if status() == Status::Wishlist { "f away" } else { "f" }, "I own it on",
+                                    div { class: "row", role: "group", "aria-label": "I own it on",
+                                        for pid in p.choices.clone() {
+                                            if let Some(tag) = platforms.tag(pid) {
+                                                button {
+                                                    key: "{pid}",
+                                                    class: if owned_on().contains(&pid) { "btn on" } else { "btn" },
+                                                    "aria-pressed": if owned_on().contains(&pid) { "true" } else { "false" },
+                                                    onclick: move |_| {
+                                                        let mut list = owned_on();
+                                                        if let Some(i) = list.iter().position(|x| *x == pid) {
+                                                            list.remove(i);
+                                                        } else {
+                                                            list.push(pid);
+                                                        }
+                                                        owned_on.set(list);
+                                                    },
+                                                    "{everyday_name(&tag.platform)}"
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                        div { class: "row", style: "margin-top: 4px",
+                        div { class: "tray-go",
                             button { class: "btn pri lg", onclick: add, "Add to {status().label().to_lowercase()}" }
                             button { class: "btn plain lg", onclick: move |_| pending.set(None), "Cancel" }
-                        }
-                    }
-                } else {
-                    div { class: "row add-hand",
-                        span { class: "soft", "Not in the catalog?" }
-                        if typed.chars().count() >= 2 {
-                            button { class: "btn", onclick: move |_| add_by_hand(query()), "Add \u{201c}{typed}\u{201d} by hand" }
-                        } else {
-                            input {
-                                class: "add-hand-input",
-                                "aria-label": "Title to add by hand",
-                                placeholder: "Title",
-                                value: "{manual_title}",
-                                oninput: move |e| manual_title.set(e.value()),
-                                onkeydown: move |e: KeyboardEvent| {
-                                    if e.key() == Key::Enter {
-                                        add_by_hand(manual_title());
-                                    }
-                                },
-                            }
-                            button { class: "btn", onclick: move |_| add_by_hand(manual_title()), "Add by hand" }
                         }
                     }
                 }
@@ -362,14 +379,27 @@ pub fn AddGame() -> Element {
     }
 }
 
-/// An empty game, for drawing search results as boxes.
-fn blank_game() -> Game {
+/// Scrolls just enough that the bar doesn't cover the picked game, once both
+/// are drawn.
+const REACH_JS: &str = "const end = performance.now() + 2000;
+const reach = () => {
+  const bar = document.querySelector('.pickbar'), box = document.querySelector('.add-item [data-box=\"-ID\"].up'), ov = document.querySelector('.add-ov');
+  if (!bar || !box) { if (performance.now() < end) requestAnimationFrame(reach); return; }
+  const under = box.closest('.add-item').getBoundingClientRect().bottom + 16 - (innerHeight - bar.offsetHeight);
+  const still = document.querySelector('.page.still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (under > 0) ov.scrollBy({ top: under, behavior: still ? 'instant' : 'smooth' });
+};
+reach();";
+
+/// A game that isn't added yet, so it can be drawn as a box. The real color
+/// comes once it's added.
+fn stand_in(new: &NewGame) -> Game {
     Game {
-        id: 0,
-        igdb_id: None,
-        title: String::new(),
-        cover_url: None,
-        release_year: None,
+        id: -new.igdb_id.unwrap_or_default(),
+        igdb_id: new.igdb_id,
+        title: new.title.clone(),
+        cover_url: new.cover_url.clone(),
+        release_year: new.release_year,
         owned_on: Vec::new(),
         catalog_platforms: Vec::new(),
         status: Status::Wishlist,

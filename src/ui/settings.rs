@@ -141,12 +141,15 @@ pub fn SettingsView() -> Element {
         None => "No backups yet. Each one is a dated copy.".to_string(),
     };
     let mut show_help = use_signal(|| false);
-    let names: Vec<String> = platforms
+    // (color, name, how many games are on it, used to own)
+    let badges: Vec<(&str, String, String, bool)> = platforms
         .list
         .iter()
         .map(|t| {
-            let name = everyday_name(&t.platform);
-            if t.platform.used_to_own { format!("{name}, used to own") } else { name }
+            let p = &t.platform;
+            let games = all.iter().filter(|g| g.owned_on.contains(&p.igdb_id)).count();
+            let note = if p.used_to_own { "Used to own".to_string() } else { count_text(games) };
+            (crate::platforms::badge_color(p), everyday_name(p), note, p.used_to_own)
         })
         .collect();
 
@@ -202,14 +205,23 @@ pub fn SettingsView() -> Element {
                         h3 { "My platforms" }
                         p { class: "soft set-note", "Search and adding only offer these. Switch 2 also counts Switch games." }
                     }
-                    div { class: "row",
-                        if names.is_empty() {
-                            span { class: "soft", "None picked yet" }
+                    div {
+                        if badges.is_empty() {
+                            p { class: "soft", style: "margin-bottom: 18px", "None picked yet" }
+                        } else {
+                            ul { class: "plats",
+                                for (color, name, note, used) in badges {
+                                    li { key: "{name}", class: if used { "plat used" } else { "plat" }, style: "--c: {color}",
+                                        b { "{name}" }
+                                        span { "{note}" }
+                                    }
+                                }
+                            }
                         }
-                        for name in names {
-                            strong { style: "font-size: 17px; margin-right: 14px", "{name}" }
+                        button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Platforms)),
+                            {super::icon_pencil()}
+                            "Change platforms"
                         }
-                        button { class: "btn plain", onclick: move |_| state.modal.set(Some(Modal::Platforms)), "Change platforms" }
                     }
                 }
                 section { class: "set",

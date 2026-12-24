@@ -52,6 +52,25 @@ pub fn tag_color(index: usize, platform: &MyPlatform) -> &'static str {
     }
 }
 
+/// The color of a platform's badge: its own for the common ones.
+pub fn badge_color(platform: &MyPlatform) -> &'static str {
+    match platform.igdb_id {
+        6 => "#6c8cff",
+        508 => "#ff6d5a",
+        130 => "#e4414b",
+        167 => "#3f7be8",
+        48 => "#2f5fc0",
+        169 => "#3f9a4b",
+        49 => "#4f8f57",
+        14 => "#9a9fb2",
+        39 => "#8d93a8",
+        34 => "#5fae62",
+        41 => "#35a8c9",
+        37 => "#2fa7b5",
+        _ => crate::cover_color::NEUTRAL,
+    }
+}
+
 /// The older platform this one also plays, if any (by name).
 pub fn also_plays(name: &str) -> Option<&'static str> {
     PLAYS_ALSO.iter().find(|(newer, _)| *newer == name).map(|(_, older)| *older)

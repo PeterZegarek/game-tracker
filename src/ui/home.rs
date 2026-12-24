@@ -1,11 +1,10 @@
-//! Rankings: what you're playing on top, then a shelf per score, 10 to 1,
-//! and the finished games that have no score yet. Position on a shelf is the
+//! Rankings: a shelf per score, 10 to 1, and the finished games that have no score yet. Position on a shelf is the
 //! rank. Drag a box to another shelf to re-score it, or along its shelf to
 //! break a tie.
 
 use dioxus::prelude::*;
 
-use super::cabinet::{Cabinet, HoursSwitch, NowPlaying, Shelf, ShelfKey, Sizes, SpineHours, count_text, score_height, score_label, total_hours_text};
+use super::cabinet::{Cabinet, HoursSwitch, Shelf, ShelfKey, Sizes, SpineHours, count_text, score_height, score_label, total_hours_text};
 use super::{AppState, Modal, format_rating};
 use crate::db::{Game, Status};
 use crate::platforms::everyday_name;
@@ -15,7 +14,6 @@ pub fn HomeView() -> Element {
     let mut state = use_context::<AppState>();
     let _ = (state.revision)();
     let db = state.db();
-    let playing = state.check(db.by_status(Status::Playing)).unwrap_or_default();
     let ranked = state.check(db.ranked()).unwrap_or_default();
     let unrated = state.check(db.unrated_finished()).unwrap_or_default();
     let platforms = state.platforms();
@@ -52,11 +50,13 @@ pub fn HomeView() -> Element {
                     }
                 }
             }
-            span { style: "width: 8px" }
         }
-        HoursSwitch {}
-        if rated_any {
-            button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Share)), "Share image" }
+        span { class: "fill" }
+        div { class: "row",
+            HoursSwitch {}
+            if rated_any {
+                button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Share)), "Share image" }
+            }
         }
     };
 
@@ -85,7 +85,7 @@ pub fn HomeView() -> Element {
 
     rsx! {
         h1 { class: "vh", "Rankings" }
-        NowPlaying { games: playing, sizes, accepts_drop: false, tools }
+        div { class: "toolbar", {tools} }
         Cabinet {
             for score in (1..=10).rev() {
                 {
