@@ -3,6 +3,17 @@
 A hobby project: a desktop app for ranking the games I finish and keeping a backlog,
 shown as boxes on lit shelves. **Windows only.** You're welcome to download and use it.
 
+![Rankings: finished games as boxes on lit shelves, one shelf per rank](docs/screenshots/rankings.jpg)
+
+| | |
+| --- | --- |
+| ![The backlog page, with Now playing on top](docs/screenshots/backlog.jpg) | ![A game's page, with its box, rank, dates and thoughts](docs/screenshots/game.jpg) |
+| **Backlog & lists:** what you're playing, what's next, and your wishlist. | **A game's page:** its rank, and your hours, dates and thoughts if you add them. |
+| ![Finishing a game and picking its rank](docs/screenshots/finish.jpg) | ![A picture of the whole cabinet, ready to share](docs/screenshots/share.jpg) |
+| **Finishing a game:** pick a rank and place it on the shelf. Scores can also show as 1 to 10 or stars. | **Share image:** all your rated games in one picture. |
+
+The games, scores and hours in these pictures are examples.
+
 ## Searching for games needs your own free Twitch keys
 
 Game search, covers and typical play times come from IGDB, which uses Twitch accounts.
