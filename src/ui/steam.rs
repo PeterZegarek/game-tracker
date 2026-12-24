@@ -362,17 +362,7 @@ pub fn HoursSource(draft: Signal<Game>) -> Element {
     if !shows_steam(state, &game) {
         return rsx! {};
     }
-    let Some(steam_hours) = game.steam_hours() else {
-        if game.steam_appid.is_some() {
-            return rsx! { div { class: "soft from", "Steam has no hours for it yet." } };
-        }
-        if !picking() {
-            return rsx! {
-                div { class: "soft from", "Not matched to a Steam game."
-                    button { class: "credit-link", onclick: move |_| picking.set(true), "Pick it" }
-                }
-            };
-        }
+    if picking() {
         let list = steam::likely_first(&state.steam.read().games, &game.title);
         return rsx! {
             div { class: "f", "Which Steam game is it?"
@@ -393,7 +383,8 @@ pub fn HoursSource(draft: Signal<Game>) -> Element {
                                         let mut d = draft.write();
                                         d.steam_appid = Some(appid);
                                         d.steam_minutes = Some(minutes);
-                                        if steam::is_blank(&d) && d.steam_hours().is_some() {
+                                        // Typed hours stay; the rest take the new game's.
+                                        if (steam::is_blank(&d) || d.hours_from == HoursFrom::Steam) && d.steam_hours().is_some() {
                                             d.hours = d.steam_hours();
                                             d.hours_from = HoursFrom::Steam;
                                         }
@@ -409,9 +400,25 @@ pub fn HoursSource(draft: Signal<Game>) -> Element {
                 button { class: "credit-link", style: "align-self: flex-start", onclick: move |_| picking.set(false), "None of these" }
             }
         };
+    }
+    let pick = |text: &'static str| rsx! {
+        button { class: "credit-link", onclick: move |_| picking.set(true), "{text}" }
+    };
+    let Some(steam_hours) = game.steam_hours() else {
+        let matched = game.steam_appid.is_some();
+        return rsx! {
+            div { class: "soft from",
+                if matched { "Steam has no hours for it yet." } else { "Not matched to a Steam game." }
+                {pick(if matched { "Wrong game?" } else { "Pick it" })}
+            }
+        };
     };
     if game.hours_from == HoursFrom::Steam {
-        return rsx! { div { class: "soft from", "From Steam, and goes up as you play. Type over it and yours stays." } };
+        return rsx! {
+            div { class: "soft from", "From Steam, and goes up as you play. Type over it and yours stays."
+                {pick("Wrong game?")}
+            }
+        };
     }
     let typed = if game.hours.is_some() { "You typed this. " } else { "" };
     rsx! {
@@ -425,6 +432,7 @@ pub fn HoursSource(draft: Signal<Game>) -> Element {
                 },
                 "Use Steam's"
             }
+            {pick("Wrong game?")}
         }
     }
 }

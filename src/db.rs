@@ -1122,10 +1122,15 @@ mod tests {
         (game.steam_appid, game.steam_minutes, game.hours_from) = (Some(7), Some(300), HoursFrom::Steam);
         db.update(&game).unwrap();
         assert_eq!(hours(skipped), (Some(5.0), HoursFrom::Steam));
+        // That was the wrong one, so another is picked. Checks keep the pick.
+        let mut game = db.get(skipped).unwrap().unwrap();
+        (game.steam_appid, game.steam_minutes) = (Some(8), Some(600));
+        db.update(&game).unwrap();
+        assert_eq!(hours(skipped), (Some(10.0), HoursFrom::Steam));
 
         db.unlink_steam().unwrap();
         assert_eq!(hours(blank), (Some(10.0), HoursFrom::Typed));
-        assert_eq!(db.get(skipped).unwrap().unwrap().steam_appid, Some(7));
+        assert_eq!(db.get(skipped).unwrap().unwrap().steam_appid, Some(8));
         assert_eq!(db.get(blank).unwrap().unwrap().steam_minutes, None);
     }
 

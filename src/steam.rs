@@ -272,6 +272,8 @@ mod tests {
         // One picked by hand needs no list.
         let picked: Vec<Game> = library.into_iter().map(|g| if g.id == other { Game { steam_appid: Some(500), ..g } } else { g }).collect();
         assert_eq!(totals(&picked, &owned, &[]), [Total { id: other, appid: 500, minutes: 5 }]);
+        // And it wins over the one IGDB lists.
+        assert_eq!(totals(&picked, &owned, &[(2, 600)]), [Total { id: other, appid: 500, minutes: 5 }]);
     }
 
     #[test]
