@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::platforms::{join_ids, parse_ids};
+use crate::steam::Total;
 
 pub type DbResult<T> = Result<T, String>;
 
@@ -110,6 +111,37 @@ impl HoursCategory {
     }
 }
 
+/// Where a game's hours come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoursFrom {
+    /// Never filled in. Starts following Steam once Steam has hours for it.
+    #[default]
+    Nowhere,
+    /// Follows Steam's total.
+    Steam,
+    /// Typed, or cleared, by the user. Steam leaves it alone.
+    Typed,
+}
+
+impl HoursFrom {
+    fn as_str(self) -> &'static str {
+        match self {
+            HoursFrom::Nowhere => "",
+            HoursFrom::Steam => "steam",
+            HoursFrom::Typed => "typed",
+        }
+    }
+
+    fn parse(s: &str) -> HoursFrom {
+        match s {
+            "steam" => HoursFrom::Steam,
+            "typed" => HoursFrom::Typed,
+            _ => HoursFrom::Nowhere,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Game {
     pub id: i64,
@@ -150,7 +182,22 @@ pub struct Game {
     pub updated_at: String,
     /// The box color, from the cover art (see `cover_color`). None until found.
     pub cover_color: Option<String>,
+    pub hours_from: HoursFrom,
+    /// The game on Steam it's matched to, and Steam's total at the last check.
+    pub steam_appid: Option<i64>,
+    pub steam_minutes: Option<i64>,
 }
+
+impl Game {
+    /// Steam's total in hours, to a tenth. None if it was never played there.
+    pub fn steam_hours(&self) -> Option<f64> {
+        self.steam_minutes.map(|m| (m as f64 / 6.0).round() / 10.0).filter(|h| *h > 0.0)
+    }
+}
+
+/// Copies Steam's total into the hours of games that follow it.
+const FOLLOW_STEAM: &str = "UPDATE games SET hours = ROUND(steam_minutes / 6.0) / 10.0
+    WHERE hours_from = 'steam' AND steam_minutes >= 3";
 
 /// What we know about a game when adding it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -243,12 +290,17 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE games ADD COLUMN ttb_count INTEGER;
     ALTER TABLE games ADD COLUMN my_estimate REAL;
     UPDATE games SET backlog_pos = NULL WHERE status <> 'backlog';",
+    // v5: hours that follow Steam. Everything already filled in was typed.
+    "ALTER TABLE games ADD COLUMN hours_from TEXT NOT NULL DEFAULT '';
+    ALTER TABLE games ADD COLUMN steam_appid INTEGER;
+    ALTER TABLE games ADD COLUMN steam_minutes INTEGER;
+    UPDATE games SET hours_from = 'typed' WHERE hours IS NOT NULL;",
 ];
 
 const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, owned_on, catalog_platforms, status,
     backlog_pos, rating, rank_in_score, hours, hours_category, thoughts, start_date, end_date,
     completed_100, is_dlc, parent_id, ttb_hastily, ttb_normally, ttb_completely, ttb_count, my_estimate,
-    created_at, updated_at, cover_color FROM games";
+    created_at, updated_at, cover_color, hours_from, steam_appid, steam_minutes FROM games";
 
 fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
     let status: String = row.get("status")?;
@@ -281,6 +333,9 @@ fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         cover_color: row.get("cover_color")?,
+        hours_from: HoursFrom::parse(&row.get::<_, String>("hours_from")?),
+        steam_appid: row.get("steam_appid")?,
+        steam_minutes: row.get("steam_minutes")?,
     })
 }
 
@@ -504,7 +559,7 @@ impl Db {
     /// rating changes goes to the bottom of its new score.
     pub fn update(&self, game: &Game) -> DbResult<()> {
         let old = self.get(game.id)?.ok_or("Game not found")?;
-        let conn = self.connect()?;
+        let mut conn = self.connect()?;
 
         // Sort positions always come from the database, not from `game`: an
         // edit panel opened before a drag or Up/Down holds stale positions.
@@ -530,13 +585,23 @@ impl Db {
             start_date = Some(chrono::Local::now().format("%Y-%m-%d").to_string());
         }
 
-        conn.execute(
+        // Hours nobody touched stay as they are in the database, where a check
+        // with Steam may have filled them in since `game` was read.
+        let (hours, hours_from) = match (game.hours_from, game.hours) {
+            (HoursFrom::Nowhere, None) => (old.hours, old.hours_from),
+            (HoursFrom::Nowhere, Some(h)) => (Some(h), HoursFrom::Typed),
+            (from, hours) => (hours, from),
+        };
+
+        let tx = conn.transaction().map_err(err)?;
+        tx.execute(
             "UPDATE games SET
                 title = ?2, owned_on = ?3, status = ?4, backlog_pos = ?5, rating = ?6,
                 rank_in_score = ?7, hours = ?8, hours_category = ?9, thoughts = ?10,
                 start_date = ?11, end_date = ?12, completed_100 = ?13, is_dlc = ?14,
                 parent_id = ?15, cover_color = COALESCE(?16, cover_color),
-                my_estimate = ?17,
+                my_estimate = ?17, hours_from = ?18, steam_appid = ?19,
+                steam_minutes = CASE WHEN steam_appid IS ?19 THEN steam_minutes ELSE ?20 END,
                 updated_at = datetime('now')
              WHERE id = ?1",
             params![
@@ -547,7 +612,7 @@ impl Db {
                 backlog_pos,
                 game.rating,
                 rank_in_score,
-                game.hours,
+                hours,
                 game.hours_category.map(HoursCategory::as_str),
                 game.thoughts,
                 start_date,
@@ -557,9 +622,72 @@ impl Db {
                 if game.is_dlc { game.parent_id } else { None },
                 game.cover_color,
                 game.my_estimate,
+                hours_from.as_str(),
+                // None is a copy from before a check matched it.
+                game.steam_appid.or(old.steam_appid),
+                game.steam_minutes,
             ],
         )
         .map_err(err)?;
+        tx.execute(&format!("{FOLLOW_STEAM} AND id = ?1"), [game.id]).map_err(err)?;
+        tx.commit().map_err(err)
+    }
+
+    // ---- Steam ----
+
+    /// Stores what Steam says, all in one save. Blank games that were never
+    /// touched start following. Returns whether anything changed.
+    pub fn save_steam(&self, totals: &[Total]) -> DbResult<bool> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        let mut changed = 0;
+        for t in totals {
+            changed += tx
+                .execute(
+                    "UPDATE games SET steam_appid = ?2, steam_minutes = ?3,
+                        hours_from = CASE WHEN hours_from = '' AND hours IS NULL AND ?3 >= 3 THEN 'steam' ELSE hours_from END
+                     WHERE id = ?1 AND (steam_appid IS NOT ?2 OR steam_minutes IS NOT ?3
+                        OR (hours_from = '' AND hours IS NULL AND ?3 >= 3))",
+                    params![t.id, t.appid, t.minutes],
+                )
+                .map_err(err)?;
+        }
+        if changed > 0 {
+            tx.execute(FOLLOW_STEAM, []).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(changed > 0)
+    }
+
+    /// The first fill after linking: the games in `fill` follow Steam, and
+    /// the ones in `leave` stay as they are.
+    pub fn link_steam(&self, totals: &[Total], fill: &[i64], leave: &[i64]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        for (ids, from) in [(fill, HoursFrom::Steam), (leave, HoursFrom::Typed)] {
+            for id in ids {
+                tx.execute("UPDATE games SET hours_from = ?2 WHERE id = ?1", params![id, from.as_str()]).map_err(err)?;
+            }
+        }
+        tx.commit().map_err(err)?;
+        self.save_steam(totals)?;
+        Ok(())
+    }
+
+    /// Makes a game follow Steam, in place of a typed number.
+    pub fn follow_steam(&self, id: i64) -> DbResult<()> {
+        let conn = self.connect()?;
+        conn.execute("UPDATE games SET hours_from = 'steam', hours = ROUND(steam_minutes / 6.0) / 10.0 WHERE id = ?1 AND steam_minutes >= 3", [id])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// Hours stay and count as typed from now on. Blank ones can be filled in
+    /// again if Steam is linked again. Matches are kept.
+    pub fn unlink_steam(&self) -> DbResult<()> {
+        let conn = self.connect()?;
+        conn.execute("UPDATE games SET steam_minutes = NULL, hours_from = CASE WHEN hours IS NULL THEN '' ELSE 'typed' END", [])
+            .map_err(err)?;
         Ok(())
     }
 
@@ -950,6 +1078,55 @@ mod tests {
         db.restore_from(old.path(), &db.path().with_file_name("safety.sqlite")).unwrap();
         assert_eq!(db.all().unwrap()[0].title, "Old");
         assert!(db.my_platforms().unwrap().is_empty());
+    }
+
+    #[test]
+    fn hours_follow_steam_until_typed() {
+        let db = temp_db();
+        let [blank, typed, skipped, unplayed] = ["Blank", "Typed", "Skipped", "Unplayed"].map(|t| add(&db, t, Status::Playing));
+        let mut game = db.get(typed).unwrap().unwrap();
+        game.hours = Some(12.5);
+        db.update(&game).unwrap();
+        let total = |id, minutes| Total { id, appid: id * 10, minutes };
+        let totals = [total(blank, 61), total(typed, 3000), total(skipped, 90), total(unplayed, 0)];
+        db.link_steam(&totals, &[blank], &[skipped]).unwrap();
+        let hours = |id| { let g = db.get(id).unwrap().unwrap(); (g.hours, g.hours_from) };
+        assert_eq!(hours(blank), (Some(1.0), HoursFrom::Steam));
+        assert_eq!(hours(typed), (Some(12.5), HoursFrom::Typed));
+        assert_eq!(hours(skipped), (None, HoursFrom::Typed));
+        assert_eq!(hours(unplayed), (None, HoursFrom::Nowhere));
+
+        // A page opened before the next check is saved after it.
+        let stale = db.get(blank).unwrap().unwrap();
+        let stale_unplayed = db.get(unplayed).unwrap().unwrap();
+        assert!(db.save_steam(&[total(blank, 120), total(typed, 3060), total(skipped, 95), total(unplayed, 30)]).unwrap());
+        assert!(!db.save_steam(&[total(blank, 120), total(unplayed, 30)]).unwrap());
+        db.update(&Game { status: Status::Finished, ..stale }).unwrap();
+        db.update(&stale_unplayed).unwrap();
+        assert_eq!(hours(blank), (Some(2.0), HoursFrom::Steam));
+        assert_eq!(hours(unplayed), (Some(0.5), HoursFrom::Steam));
+        assert_eq!(hours(typed), (Some(12.5), HoursFrom::Typed));
+        assert_eq!(hours(skipped), (None, HoursFrom::Typed));
+
+        // Typed over, then given back.
+        let mut game = db.get(blank).unwrap().unwrap();
+        (game.hours, game.hours_from) = (Some(40.0), HoursFrom::Typed);
+        db.update(&game).unwrap();
+        db.save_steam(&[total(blank, 600)]).unwrap();
+        assert_eq!(hours(blank), (Some(40.0), HoursFrom::Typed));
+        db.follow_steam(blank).unwrap();
+        assert_eq!(hours(blank), (Some(10.0), HoursFrom::Steam));
+
+        // Picked by hand.
+        let mut game = db.get(skipped).unwrap().unwrap();
+        (game.steam_appid, game.steam_minutes, game.hours_from) = (Some(7), Some(300), HoursFrom::Steam);
+        db.update(&game).unwrap();
+        assert_eq!(hours(skipped), (Some(5.0), HoursFrom::Steam));
+
+        db.unlink_steam().unwrap();
+        assert_eq!(hours(blank), (Some(10.0), HoursFrom::Typed));
+        assert_eq!(db.get(skipped).unwrap().unwrap().steam_appid, Some(7));
+        assert_eq!(db.get(blank).unwrap().unwrap().steam_minutes, None);
     }
 
     #[test]

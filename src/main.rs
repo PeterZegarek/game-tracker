@@ -11,6 +11,7 @@ mod platforms;
 mod relocate;
 mod share;
 mod shelf;
+mod steam;
 mod ui;
 
 use dioxus::desktop::tao::window::Icon;

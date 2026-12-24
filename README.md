@@ -30,7 +30,15 @@ Choose **More info**, then **Run anyway**. All the code is here if you'd like to
 
 Everything is saved in one file on your computer (`Documents\GameTracker\games.sqlite`
 unless you move it in Settings), with dated copies from the **Back up** button.
-Only game searches and covers go online.
+Only game searches and covers go online, plus Steam hours if you link Steam.
+
+### Linking Steam (optional)
+
+**Settings › Steam hours** keeps the hours of your PC games up to date. It needs your own
+Steam Web API key and your profile link. The key, your Steam id and your profile name are
+kept in the settings file on your PC. Each time the app opens it asks Steam for your games and playtime, and saves
+the totals with your games. Nothing is sent anywhere else, and **Unlink** removes the key,
+the id and the name. Game Tracker isn't made or endorsed by Valve.
 
 Game info and covers come from [IGDB](https://www.igdb.com).
 

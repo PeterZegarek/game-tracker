@@ -28,6 +28,10 @@ pub struct Config {
     /// Twitch developer app credentials, used for IGDB.
     pub igdb_client_id: String,
     pub igdb_client_secret: String,
+    /// The optional Steam link: the user's own Web API key and account.
+    pub steam_key: String,
+    pub steam_id: String,
+    pub steam_name: String,
     pub rating_display: RatingDisplay,
     /// Set once the first-launch platform question was answered or skipped.
     pub platforms_asked: bool,
@@ -82,6 +86,10 @@ impl Config {
 
     pub fn backups_folder(&self) -> PathBuf {
         self.data_folder().join("backups")
+    }
+
+    pub fn has_steam(&self) -> bool {
+        !self.steam_key.is_empty() && !self.steam_id.is_empty()
     }
 
     pub fn has_igdb_credentials(&self) -> bool {

@@ -199,6 +199,26 @@ pub async fn times_to_beat(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<
     Ok(rows.into_iter().map(|r| (r.game_id, r.times)).collect())
 }
 
+/// The Steam app ids IGDB lists for these games: (IGDB id, Steam app id).
+pub async fn steam_ids(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<(i64, i64)>, String> {
+    #[derive(Deserialize)]
+    struct Raw {
+        game: i64,
+        uid: String,
+    }
+    /// Steam in IGDB's list of stores.
+    const STEAM: i64 = 1;
+    let mut found = Vec::new();
+    // A game can have several, and one answer holds 500 at most.
+    for ids in igdb_ids.chunks(100) {
+        let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+        let query = format!("fields game, uid; where game = ({}) & external_game_source = {STEAM}; limit 500;", ids.join(","));
+        let rows: Vec<Raw> = post(creds, "external_games", query).await?;
+        found.extend(rows.into_iter().filter_map(|r| Some((r.game, r.uid.parse().ok()?))));
+    }
+    Ok(found)
+}
+
 /// Every platform IGDB knows: (id, name, abbreviation).
 pub async fn all_platforms(creds: &Credentials) -> Result<Vec<(i64, String, String)>, String> {
     #[derive(Deserialize)]

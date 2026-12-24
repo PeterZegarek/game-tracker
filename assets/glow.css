@@ -286,6 +286,38 @@ button.opt:focus-visible { outline-offset: -3px; }
 .bad-text { font-size: 15px; font-weight: 700; color: #ffb3a8; }
 .help { margin: 14px 0 0; padding-left: 20px; line-height: 1.6; }
 
+/* ---- Steam ---- */
+.steam-line { font-size: 15px; line-height: 1.5; margin: 14px 0 0; max-width: 60ch; }
+.steam-state { padding: 18px 22px; margin-bottom: 16px; border-radius: 24px; background: #ffffff0f; box-shadow: inset 0 0 0 1.5px #ffffff24; }
+.steam-state b { display: block; font-size: 20px; font-weight: 800; }
+.steam-state span { display: block; margin-top: 4px; line-height: 1.45; }
+
+/* The one time look at what Steam has, before anything is filled in. */
+.fill-sheet { width: min(980px, 100%); }
+.fill-sheet h2 { font-size: clamp(32px, 4vw, 48px); line-height: 1.05; }
+.fill-sheet > .soft { font-size: 17px; line-height: 1.5; margin: 12px 0 0; max-width: 62ch; }
+.fill-sheet h3 { margin: 32px 0 12px; font-size: 19px; }
+.fill-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 10px; }
+.fill-row { width: 100%; min-height: 76px; display: flex; align-items: center; gap: 16px; padding: 8px 18px 8px 8px; border-radius: 18px; background: #ffffff0f; box-shadow: inset 0 0 0 1.5px #ffffff24; text-align: left; }
+button.fill-row:hover { background: #ffffff1c; }
+.fill-row img { width: 45px; height: 60px; border-radius: 4px 10px 10px 4px; object-fit: cover; flex: none; }
+.fill-row .fill-art { width: 45px; height: 60px; border-radius: 4px 10px 10px 4px; flex: none; }
+.fill-row > span:not(.track, .fill-art) { flex: 1; min-width: 0; font-weight: 700; line-height: 1.3; }
+.fill-row small { display: block; font-size: 14px; font-weight: 500; margin-top: 2px; }
+.fill-row strong { font-size: 20px; font-weight: 800; white-space: nowrap; }
+.fill-row .track { flex: none; }
+.fill-row[aria-checked=false] img, .fill-row[aria-checked=false] strong { opacity: .4; }
+.fill-end { margin-top: 34px; }
+
+/* Where the hours come from, under the field. */
+.from { font-size: 15px; font-weight: 500; line-height: 1.5; margin-top: -8px; }
+.from .credit-link { padding: 5px 0; font-size: 15px; margin-left: 10px; }
+.from.steam-says { margin: -8px 0 4px; }
+.steam-games { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 292px; overflow-y: auto; padding: 2px; }
+.steam-games .btn { justify-content: space-between; min-height: 48px; border-radius: 18px; white-space: normal; text-align: left; }
+.fin-hours + .from { margin: 14px 0 0; }
+@media (max-width: 560px) { .fill-row { gap: 10px; padding-right: 12px; } }
+
 /* ---- Platforms ---- */
 .pick-title { font-size: clamp(36px, 4.4vw, 52px); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin: 26px 0 30px; }

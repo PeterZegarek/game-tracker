@@ -4,11 +4,12 @@
 use dioxus::prelude::*;
 
 use super::cabinet::{ENOUGH_REPORTS, PAUSED_TEXT, SpineHours, color_of, hours_text, reported_hours, typical_hours};
+use super::steam::{HoursSource, SteamSays, shows_steam};
 use super::{AppState, Modal, Rating, format_rating};
 use crate::config::RatingDisplay;
 use crate::cover_color;
 use crate::covers;
-use crate::db::{Game, HoursCategory, Status};
+use crate::db::{Game, HoursCategory, HoursFrom, Status};
 use crate::igdb;
 use crate::platforms::everyday_name;
 
@@ -187,6 +188,7 @@ pub fn GameDetail(id: i64) -> Element {
         facts.push(("DLC for", base.title));
     }
 
+    let from_steam = game.hours_from == HoursFrom::Steam && shows_steam(state, &game);
     let can_start = matches!(game.status, Status::Backlog | Status::Paused | Status::Wishlist);
     let can_finish = game.status == Status::Playing;
     let moves = game.rating.is_some() && same.len() > 1;
@@ -237,10 +239,15 @@ pub fn GameDetail(id: i64) -> Element {
                         dl { class: "facts",
                             for (k, v) in facts {
                                 dt { class: "soft", "{k}" }
-                                dd { "{v}" }
+                                dd { "{v}"
+                                    if k == "Your time" && from_steam {
+                                        span { class: "soft", ", from Steam" }
+                                    }
+                                }
                             }
                         }
                     }
+                    SteamSays { game: game.clone() }
                     if game.status != Status::Finished {
                         button { class: "credit-link hltb", onclick: move |_| super::open_how_long_to_beat(&hltb_title), "How long is it? See HowLongToBeat" }
                     }
@@ -463,7 +470,11 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                                 placeholder: "Optional",
                                 value: g.hours.map(|h| h.to_string()).unwrap_or_default(),
                                 // On change, not every keystroke, so typing "1." isn't cleared.
-                                onchange: move |e| draft.write().hours = e.value().trim().parse::<f64>().ok().filter(|h| *h >= 0.0),
+                                onchange: move |e| {
+                                    let mut d = draft.write();
+                                    d.hours = e.value().trim().parse::<f64>().ok().filter(|h| *h >= 0.0);
+                                    d.hours_from = HoursFrom::Typed;
+                                },
                             }
                         }
                         label { class: "f", "Started"
@@ -473,6 +484,7 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                             input { r#type: "date", value: g.end_date.clone().unwrap_or_default(), oninput: move |e| draft.write().end_date = Some(e.value()) }
                         }
                     }
+                    HoursSource { draft }
                     div { class: "f", "Run type",
                         {pills("Run type", runs, move |v| Some(v) == current_run, false, move |v| {
                             let mut d = draft.write();

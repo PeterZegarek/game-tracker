@@ -67,4 +67,4 @@ jobs:
 
             **Searching for games** needs your own free Twitch keys. Sign in at https://dev.twitch.tv/console/apps (Twitch asks you to turn on two-factor sign-in first), register an app with the redirect URL `https://localhost` and type Confidential, then paste its Client ID and a new secret into **Settings › Game search (IGDB)** and press **Save and test**. Without keys you can still add games by hand.
 
-            Your games stay on your own PC; only game searches and covers go online. Game info and covers come from [IGDB](https://www.igdb.com).
+            Your games stay on your own PC; only game searches and covers go online, plus Steam hours if you link Steam (optional, in **Settings › Steam hours**). Game info and covers come from [IGDB](https://www.igdb.com).

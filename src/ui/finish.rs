@@ -8,9 +8,14 @@ use dioxus::prelude::*;
 
 use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, reported_hours, score_label};
 use super::detail::{BigBox, close_game};
+use super::steam::shows_steam;
 use super::{AppState, format_rating, today};
 use crate::config::RatingDisplay;
-use crate::db::{Game, HoursCategory, Status};
+use crate::db::{Game, HoursCategory, HoursFrom, Status};
+
+fn read_hours(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|h| *h >= 0.0)
+}
 
 #[component]
 pub fn FinishGame(id: i64) -> Element {
@@ -19,10 +24,36 @@ pub fn FinishGame(id: i64) -> Element {
     let mut score = use_signal(|| draft.peek().as_ref().and_then(|g| g.rating));
     // Index among the chosen score's other games; None = last.
     let mut position = use_signal(|| None::<usize>);
-    let mut show_hours = use_signal(|| false);
+    // Open from the start when Steam has a number to look at.
+    let has_steam = move |g: &Game| shows_steam(state, g) && g.steam_hours().is_some();
+    let mut show_hours = use_signal(|| draft.peek().as_ref().is_some_and(has_steam));
+    // What's in the hours field right now, before it's done being typed. Only
+    // the small parts below read it: redrawing the field would undo the typing.
+    let mut typing = use_signal(|| None::<Option<f64>>);
     let mut show_thoughts = use_signal(|| false);
     let mut show_dates = use_signal(|| false);
     let mut saving = use_signal(|| false);
+
+    // Steam's newest total comes in while this page is open. A number typed
+    // here stays.
+    use_hook(move || state.check_steam(false));
+    use_effect(move || {
+        let _ = (state.revision)();
+        let Ok(Some(now)) = state.db().get(id) else { return };
+        let Some(mut g) = draft.peek().clone() else { return };
+        if (g.steam_appid, g.steam_minutes) == (now.steam_appid, now.steam_minutes) {
+            return;
+        }
+        let had_steam = has_steam(&g);
+        (g.steam_appid, g.steam_minutes) = (now.steam_appid, now.steam_minutes);
+        if g.hours_from != HoursFrom::Typed && typing.peek().is_none() {
+            (g.hours, g.hours_from) = (now.hours, now.hours_from);
+        }
+        if !had_steam && has_steam(&g) {
+            show_hours.set(true);
+        }
+        draft.set(Some(g));
+    });
 
     let Some(game) = draft() else {
         return rsx! {};
@@ -101,6 +132,8 @@ pub fn FinishGame(id: i64) -> Element {
     };
 
     let typical = reported_hours(&game).map(|h| format!("Most people take about {}", hours_text(h)));
+    let steam_hours = game.steam_hours().filter(|_| shows_steam(state, &game));
+    let typed = game.hours_from != HoursFrom::Steam;
     let color = color_of(&game);
     let toggle = |on: bool| if on { "btn on" } else { "btn dash" };
     let label = match score() {
@@ -220,12 +253,36 @@ pub fn FinishGame(id: i64) -> Element {
                                 min: "0",
                                 step: "0.5",
                                 value: game.hours.map(|h| h.to_string()).unwrap_or_default(),
-                                onmounted: |e| async move { let _ = e.set_focus(true).await; },
+                                placeholder: "Optional",
+                                // The scores keep the focus when it's open from the start.
+                                onmounted: move |e| async move {
+                                    if steam_hours.is_none() {
+                                        let _ = e.set_focus(true).await;
+                                    }
+                                },
+                                oninput: move |e| typing.set(Some(read_hours(&e.value()))),
                                 // On change, not every keystroke, so typing "1." isn't cleared.
                                 onchange: move |e| {
+                                    let hours = read_hours(&e.value());
                                     if let Some(g) = draft.write().as_mut() {
-                                        g.hours = e.value().trim().parse::<f64>().ok().filter(|h| *h >= 0.0);
+                                        g.hours = hours;
+                                        g.hours_from = if hours.is_some() && hours == steam_hours { HoursFrom::Steam } else { HoursFrom::Typed };
                                     }
+                                },
+                            }
+                        }
+                        if let Some(steam) = steam_hours {
+                            UseSteams {
+                                typing,
+                                typed,
+                                steam,
+                                onclick: move |_| {
+                                    if let Some(g) = draft.write().as_mut() {
+                                        g.hours = Some(steam);
+                                        g.hours_from = HoursFrom::Steam;
+                                    }
+                                    typing.set(None);
+                                    document::eval("document.querySelector('.fin-hours input').focus()");
                                 },
                             }
                         }
@@ -248,6 +305,9 @@ pub fn FinishGame(id: i64) -> Element {
                         if let Some(t) = &typical {
                             span { class: "soft", style: "padding-bottom: 12px; font-size: 15px", "{t}" }
                         }
+                    }
+                    if let Some(steam) = steam_hours {
+                        SteamNote { typing, typed, steam }
                     }
                 }
                 if show_thoughts() {
@@ -302,6 +362,33 @@ pub fn FinishGame(id: i64) -> Element {
             }
             // The box that flies to the shelf, hidden until then.
             div { class: "lander", BigBox { game: game.clone(), height: 440.0, kind: SpineHours::Mine } }
+        }
+    }
+}
+
+/// Whether the hours are the user's own: what's being typed, or else the draft.
+fn is_own(typing: Signal<Option<Option<f64>>>, typed: bool, steam: f64) -> bool {
+    typing().map_or(typed, |hours| hours != Some(steam))
+}
+
+/// The button that puts Steam's number back. It shows while typing, and stays
+/// put when the field loses focus, so the first click on it counts.
+#[component]
+fn UseSteams(typing: Signal<Option<Option<f64>>>, typed: bool, steam: f64, onclick: EventHandler<()>) -> Element {
+    if !is_own(typing, typed, steam) {
+        return rsx! {};
+    }
+    let number = hours_text(steam).replace(" h", "");
+    rsx! {
+        button { class: "btn", onclick: move |_| onclick.call(()), "Use Steam's {number}" }
+    }
+}
+
+#[component]
+fn SteamNote(typing: Signal<Option<Option<f64>>>, typed: bool, steam: f64) -> Element {
+    rsx! {
+        div { class: "soft from",
+            if is_own(typing, typed, steam) { "Yours stays, even as Steam goes up." } else { "From Steam. Type over it and yours stays." }
         }
     }
 }

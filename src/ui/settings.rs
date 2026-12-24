@@ -56,6 +56,7 @@ pub fn SettingsView() -> Element {
                 ));
                 state.refresh();
                 state.fill_colors();
+                state.check_steam(false);
                 return;
             }
 
@@ -77,6 +78,7 @@ pub fn SettingsView() -> Element {
             state.notify(message);
             state.refresh();
             state.fill_colors();
+            state.check_steam(false);
         });
     };
 
@@ -106,6 +108,7 @@ pub fn SettingsView() -> Element {
                 state.notify(format!("Restored. Your previous data was saved as {}", safety.display()));
                 state.refresh();
                 state.fill_colors();
+                state.check_steam(false);
             }
         });
     };
@@ -267,7 +270,7 @@ pub fn SettingsView() -> Element {
                 section { class: "set",
                     div {
                         h3 { "Your data" }
-                        p { class: "soft set-note", "Everything is one file on this computer. Only game searches go online." }
+                        p { class: "soft set-note", "Everything is one file on this computer. Only game searches and Steam hours go online." }
                     }
                     div {
                         code { class: "path", "{config.db_path().display()}" }
@@ -313,6 +316,7 @@ pub fn SettingsView() -> Element {
                         }
                     }
                 }
+                super::steam::SteamSection {}
             }
         }
     }

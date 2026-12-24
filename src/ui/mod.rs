@@ -10,6 +10,7 @@ mod lists;
 mod picker;
 mod settings;
 mod share;
+mod steam;
 
 use dioxus::prelude::*;
 
@@ -103,6 +104,8 @@ pub enum Modal {
     Finish(i64),
     Platforms,
     Share,
+    /// The first look at what Steam would fill in.
+    SteamFill,
 }
 
 /// State shared by the whole app. Signals are cheap handles, so this is `Copy`.
@@ -120,6 +123,9 @@ pub struct AppState {
     /// Bumped after every write so views reload from the database.
     pub revision: Signal<u64>,
     pub toast: Signal<Option<Toast>>,
+    pub steam: Signal<steam::SteamStatus>,
+    /// A Steam account being linked, until its first look is confirmed.
+    pub linking: Signal<Option<crate::steam::Link>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -302,6 +308,8 @@ pub fn App() -> Element {
         case_width: Signal::new(1376.0),
         revision: Signal::new(0),
         toast: Signal::new(None),
+        steam: Signal::new(Default::default()),
+        linking: Signal::new(None),
     });
 
     // Covers are served from the data folder's cache, downloading on first use.
@@ -337,6 +345,7 @@ pub fn App() -> Element {
         }
         state.fill_colors();
         state.fill_reports();
+        state.check_steam(false);
         // The big box on a game's page turns with the mouse. Done in the page
         // so mouse moves don't go through Rust.
         document::eval(TILT_JS);
@@ -376,6 +385,7 @@ pub fn App() -> Element {
                 Some(Modal::Finish(id)) => rsx! { finish::FinishGame { key: "{id}", id } },
                 Some(Modal::Platforms) => rsx! { picker::PlatformPicker {} },
                 Some(Modal::Share) => rsx! { share::ShareImage {} },
+                Some(Modal::SteamFill) => rsx! { steam::SteamFill {} },
                 None => rsx! {},
             }
             ToastView {}
