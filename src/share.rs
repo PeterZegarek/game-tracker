@@ -240,6 +240,16 @@ fn footer_height() -> f32 {
     FOOT_GAP + FOOT_SIZE * 1.2 + BOTTOM
 }
 
+/// Width over height of the finished picture, known before it's drawn.
+pub fn ratio(ranked: &[Game], hours_on: bool, strip_on: bool) -> f64 {
+    px(WIDTH) as f64 / px(picture_height(&layout(ranked, hours_on), strip_on)) as f64
+}
+
+/// The light strip needs some room above and below the case.
+fn picture_height(shelves: &[Shelf], strip_on: bool) -> f32 {
+    image_height(shelves) + if strip_on { 2.0 * STRIP_ROOM } else { 0.0 }
+}
+
 fn image_height(shelves: &[Shelf]) -> f32 {
     let case: f32 = if shelves.is_empty() { EMPTY_H } else { shelves.iter().map(Shelf::total_height).sum() };
     header_height() + case + footer_height()
@@ -330,7 +340,7 @@ pub fn render(
     let fonts = Fonts::load();
     let shelves = layout(ranked, hours_on);
     let room = if strip_on { STRIP_ROOM } else { 0.0 };
-    let height = image_height(&shelves) + 2.0 * room;
+    let height = picture_height(&shelves, strip_on);
     let mut img = RgbaImage::from_pixel(px(WIDTH), px(height), Rgba([BG[0], BG[1], BG[2], 255]));
     let rated: Vec<&Game> = shelves.iter().flat_map(|s| s.rows.iter().flatten()).map(|p| p.game).collect();
 
@@ -1298,6 +1308,15 @@ mod tests {
             }
         }
         assert!(title_line(&"W".repeat(80), room).0.ends_with('…'));
+    }
+
+    #[test]
+    fn size_is_known_before_drawing() {
+        let games: Vec<Game> = (0..30).map(|i| game(i, "Hades", 10 - i % 4, false)).collect();
+        for (hours_on, strip_on) in [(true, true), (true, false), (false, true), (false, false)] {
+            let img = render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "", hours_on, strip_on);
+            assert_eq!(ratio(&games, hours_on, strip_on), img.width() as f64 / img.height() as f64);
+        }
     }
 
     fn game(id: i64, title: &str, rating: i64, completed: bool) -> Game {

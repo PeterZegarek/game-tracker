@@ -64,7 +64,8 @@ pub fn copy_to(old: &Path, new: &Path) -> Result<Copied, String> {
 /// Deletes the old files after the switch, then any folders left empty.
 /// Returns how many files could not be removed.
 pub fn remove_old(old: &Path, copied: &Copied) -> usize {
-    let failed = copied.to_remove.iter().filter(|f| std::fs::remove_file(f).is_err()).count();
+    Db::new(old.join(DB_FILE_NAME)).release();
+    let failed = copied.to_remove.iter().filter(|f| f.exists() && std::fs::remove_file(f).is_err()).count();
     for sub in SUBFOLDERS {
         remove_empty_dirs(&old.join(sub));
     }

@@ -4,7 +4,7 @@
 
 use dioxus::prelude::*;
 
-use super::cabinet::{Cabinet, HoursSwitch, Shelf, ShelfKey, Sizes, SpineHours, count_text, score_height, score_label, total_hours_text};
+use super::cabinet::{Cabinet, Shelf, ShelfKey, Sizes, SpineHours, count_text, score_height, score_label, total_hours_text};
 use super::{AppState, Modal, format_rating};
 use crate::db::{Game, Status};
 use crate::platforms::everyday_name;
@@ -52,11 +52,8 @@ pub fn HomeView() -> Element {
             }
         }
         span { class: "fill" }
-        div { class: "row",
-            HoursSwitch {}
-            if rated_any {
-                button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Share)), "Share image" }
-            }
+        if rated_any {
+            button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Share)), "Share image" }
         }
     };
 

@@ -115,12 +115,18 @@ pub async fn fill_colors(db: Db, cache: PathBuf) -> usize {
         let cache = cache.clone();
         async move {
             let bytes = fetch(&url, &cache).await?;
-            let img = image::load_from_memory(&bytes).ok()?;
-            Some((id, cover_color::candidates(&img).swap_remove(0)))
+            // Off the window's thread, so it never freezes meanwhile.
+            let color = tokio::task::spawn_blocking(move || {
+                let img = image::load_from_memory(&bytes).ok()?;
+                Some(cover_color::candidates(&img).swap_remove(0))
+            });
+            Some((id, color.await.ok()??))
         }
     });
-    let found = futures_util::future::join_all(jobs).await;
-    found.into_iter().flatten().filter(|(id, color)| db.set_cover_color(*id, color).is_ok()).count()
+    let found: Vec<(i64, String)> = futures_util::future::join_all(jobs).await.into_iter().flatten().collect();
+    let count = found.len();
+    let saved = count > 0 && tokio::task::spawn_blocking(move || db.set_cover_colors(&found).is_ok()).await.unwrap_or(false);
+    if saved { count } else { 0 }
 }
 
 #[cfg(test)]

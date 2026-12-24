@@ -263,7 +263,23 @@ section:has(> .redraw) > .bd { display: none; }
 .set + .set { box-shadow: inset 0 1.5px 0 #ffffff24; }
 @media (max-width: 820px) { .set { grid-template-columns: 1fr; } }
 .set-note { margin-top: 7px; line-height: 1.45; }
-.sample-edge { margin-top: 16px; height: 48px; border-radius: 14px; padding: 0 22px; box-shadow: inset 0 1.5px 0 #ffffff80; }
+/* Visual options: a sample shelf that shows each change, then a row for each. */
+.sample { margin-bottom: 16px; border-radius: 24px; overflow: clip; background: linear-gradient(#26242c, #18161c); box-shadow: inset 0 0 0 1.5px #ffffff38; }
+.sample .line { flex-wrap: wrap; align-content: flex-start; height: 142px; padding: 28px 10px 0 22px; overflow: clip; -webkit-box-reflect: unset; }
+.sample .slab { padding: 0 22px; }
+.sample .k { cursor: default; }
+.opts { border-radius: 24px; background: #ffffff0f; box-shadow: inset 0 0 0 1.5px #ffffff24; }
+.opt { width: 100%; min-height: 72px; padding: 14px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; }
+div.opt { flex-wrap: wrap; }
+.opt + .opt { border-top: 1.5px solid #ffffff1f; }
+button.opt:hover { background: #ffffff0d; }
+button.opt:last-child { border-radius: 0 0 24px 24px; }
+button.opt:focus-visible { outline-offset: -3px; }
+.opt b { display: block; font-size: 17px; font-weight: 700; }
+.opt .soft { display: block; margin-top: 3px; line-height: 1.4; }
+.opt .track { flex: none; width: 48px; height: 28px; border-radius: 14px; }
+.opt .knob { width: 22px; height: 22px; border-radius: 11px; }
+@media (max-width: 560px) { .opt { padding: 14px 16px; } .sample .line { padding-left: 16px; } .sample .slab { padding: 0 16px; } }
 .path { display: block; font: 500 15px/1.5 Consolas, Menlo, monospace; overflow-wrap: anywhere; padding: 12px 18px; border-radius: 16px; background: #0f0e1199; margin-bottom: 8px; border: 0; }
 .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .good { font-size: 15px; font-weight: 700; color: #8fe0b4; }
@@ -310,28 +326,36 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 }
 
 /* Animations switched off in Settings: the same as the system's own setting above. */
-.still, .still * { transition: none !important; animation: none !important; }
+/* The spinner still turns, or it would look stuck. */
+.still, .still :not(.spin) { transition: none !important; animation: none !important; }
 .still .big { transform: rotateY(30deg); }
 .still :is(.k:hover, .k:focus-visible, .sd:hover, .sd:focus-visible, .k:active, .up .k, .k.up) { transform: none; }
 
 /* Share image */
 .share-ov { background: #0f0e11; }
 .share-sheet { display: flex; flex-wrap: wrap; gap: 34px 60px; align-items: center; justify-content: center; }
-.share-card { position: relative; container-type: inline-size; flex: 0 0 auto; max-width: min(100%, 760px); min-width: 300px; min-height: 300px; display: flex; align-items: center; justify-content: center; background: #0f0e11; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 1.5px #ffffff38, 0 30px 70px #000; }
-.share-card:not([style]) { width: 300px; }
+.share-card { position: relative; container-type: inline-size; flex: 0 0 auto; max-width: min(100%, 760px); min-width: min(300px, 100%); display: flex; align-items: center; justify-content: center; background: #0f0e11; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 1.5px #ffffff38, 0 30px 70px #000; }
 .share-card img { display: block; width: 100%; height: auto; }
 .share-card img.off { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+/* The first picture fades in; after that a switch swaps at once. */
+.share-card:not(.ready) :is(img, .share-title) { opacity: 0; }
+.ready :is(.first:not(.off), .share-title) { animation: show .18s ease-out; }
+/* Waits a quarter second, then fades in, so a quick load never flashes it. */
+.spin { position: absolute; width: 48px; height: 48px; border-radius: 50%; border: 5px solid #ffffff2e; border-top-color: #fff; animation: turn .8s linear infinite, show .3s ease-out .25s backwards; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes show { from { opacity: 0; } }
+@keyframes breathe { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: show .3s ease-out .25s backwards, breathe 1.6s ease-in-out .6s infinite alternate !important; } }
 /* Sits exactly where the picture's title is drawn. */
 .share-title { position: absolute; left: 3.75cqw; top: 2.6cqw; height: 7cqw; padding: 0 1cqw; display: flex; align-items: center; gap: 1.4cqw; border-radius: 1.4cqw; font-weight: 900; line-height: 1; white-space: nowrap; transition: background .12s; }
 .share-title:hover, .share-ov:has(#share-title:focus) .share-title { background: #ffffff24; }
 .share-title span { padding-block: .15em; border-bottom: max(1.5px, .25cqw) dashed #ffffff8c; }
 .share-title svg { flex: none; width: max(16px, 3cqw); height: auto; }
 .share-label { display: block; font-size: 15px; font-weight: 700; margin-bottom: 8px; }
-.share-field { position: relative; margin-bottom: 8px; }
+.share-field { position: relative; margin-bottom: 24px; }
 .share-field input { width: 100%; height: 56px; padding: 0 54px 0 20px; border: 1.5px solid #ffffff59; border-radius: 20px; background: #0f0e1199; font-size: 19px; font-weight: 700; }
 .share-field button { position: absolute; right: 6px; top: 6px; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; }
 .share-field button:hover { background: #ffffff1f; }
-#share-hint { font-size: 15px; margin-bottom: 24px; }
 .share-side { flex: 0 1 400px; }
 .share-side h2 { font-size: 46px; line-height: 1.04; margin: 0; }
 .share-side p { font-size: 17px; line-height: 1.5; margin: 14px 0 26px; }

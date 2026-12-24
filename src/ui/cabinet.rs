@@ -222,6 +222,9 @@ pub fn GameBox(
     drag: bool,
     /// Replaces opening the game page on click.
     on_pick: Option<EventHandler<i64>>,
+    /// Only to look at, for the sample shelf in Settings.
+    #[props(default)]
+    sample: bool,
 ) -> Element {
     let mut state = use_context::<AppState>();
     let id = game.id;
@@ -303,7 +306,9 @@ pub fn GameBox(
             "aria-label": "{label}",
             title: if spot.front && game.cover_url.is_some() { None } else { Some(game.title.clone()) },
             draggable: "false",
-            "data-box": "{id}",
+            // The scripts find a game's real box by this, so a sample has none.
+            "data-box": if sample { None } else { Some(id) },
+            tabindex: if sample { Some("-1") } else { None },
             "data-drag": if drag { Some("") } else { None },
             // What drag.js needs to draw this box again.
             "data-sp": shelf::spine_width(hours),
@@ -312,6 +317,7 @@ pub fn GameBox(
             "data-tags": "{tags}",
             onclick: move |_| match on_pick {
                 Some(pick) => pick.call(id),
+                None if sample => {}
                 None => state.selected.set(Some(id)),
             },
             {body}
@@ -660,25 +666,7 @@ pub fn NowPlaying(games: Vec<Game>, sizes: Sizes) -> Element {
             div { class: "now-edge",
                 b { "Now playing" }
                 span { class: "np-info", "{info}" }
-                span { class: "fill" }
-                HoursSwitch {}
             }
-        }
-    }
-}
-
-/// The Hours switch, remembered between launches.
-#[component]
-pub fn HoursSwitch() -> Element {
-    let state = use_context::<AppState>();
-    let on = !state.config.read().hide_hours;
-    rsx! {
-        button {
-            class: "btn",
-            "aria-pressed": if on { "true" } else { "false" },
-            onclick: move |_| state.change_config(|c| c.hide_hours = on),
-            span { class: if on { "track on" } else { "track" }, "aria-hidden": "true", span { class: "knob" } }
-            "Hours"
         }
     }
 }

@@ -31,8 +31,12 @@ pub fn ShareImage() -> Element {
 
     // Off the UI thread and one at a time: the picture you see first, then the
     // other switch settings, so flipping a switch shows one that's ready.
+    let ranked = use_hook(|| Arc::new(state.check(state.db().ranked()).unwrap_or_default()));
+    // The first picture is on the page, so the spinner can go.
+    let mut showing = use_signal(|| false);
+    let for_drawing = ranked.clone();
     use_hook(move || {
-        let ranked = Arc::new(state.check(state.db().ranked()).unwrap_or_default());
+        let ranked = for_drawing;
         let cache = crate::covers::cache_dir(&state.config.peek().data_folder());
         let display = state.config.peek().rating_display;
         spawn(async move {
@@ -74,26 +78,44 @@ pub fn ShareImage() -> Element {
         state.modal.set(None);
     };
 
-    // The picture for the switches as they are now, once it's drawn.
-    let ready = drawn.read().iter().find(|d| d.look == look).cloned();
-    // Until then the first one stays up.
-    let shown = ready.clone().or_else(|| drawn.read().first().cloned());
+    // The picture for the switches as they are now. Until it's drawn the
+    // first one stays up.
+    let shown = drawn.read().iter().find(|d| d.look == look).or(drawn.read().first()).cloned();
+    let ratio = shown.as_ref().map_or_else(|| share::ratio(&ranked, look.0, look.1), |d| d.picture.ratio);
 
-    let to_copy = ready.clone();
+    // Copy and Save can be pressed early: they finish once their picture is drawn.
+    let picture = move || async move {
+        loop {
+            if let Some(d) = drawn.peek().iter().find(|d| d.look == look) {
+                return Ok(d.clone());
+            }
+            if let Some(e) = failed.peek().clone() {
+                return Err(format!("Couldn't make the image: {e}"));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    };
+
+    let mut copying = use_signal(|| false);
     let copy = move |_| {
-        let Some(d) = to_copy.clone() else { return };
+        if copying() {
+            return;
+        }
+        copying.set(true);
         let words = title.peek().clone();
         spawn(async move {
-            let image = tokio::task::spawn_blocking(move || d.picture.titled(&words)).await.map_err(|e| e.to_string()).and_then(|r| r);
+            let image = match picture().await {
+                Ok(d) => tokio::task::spawn_blocking(move || d.picture.titled(&words)).await.map_err(|e| e.to_string()).and_then(|r| r),
+                Err(e) => Err(e),
+            };
             if state.check(image.and_then(|image| share::copy_to_clipboard(&image))).is_some() {
                 state.notify("Copied. Paste it anywhere.");
             }
+            copying.set(false);
         });
     };
 
-    let to_save = ready.clone();
     let save = move |_| {
-        let Some(d) = to_save.clone() else { return };
         let words = title.peek().clone();
         let folder = state.config.read().data_folder().join("exports");
         spawn(async move {
@@ -110,6 +132,7 @@ pub fn ShareImage() -> Element {
                 return;
             };
             let path = file.path().to_path_buf();
+            let Some(d) = state.check(picture().await) else { return };
             let written = tokio::task::spawn_blocking(move || {
                 std::fs::write(path, share::to_png(&d.picture.titled(&words)?)?).map_err(|e| e.to_string())
             })
@@ -122,10 +145,8 @@ pub fn ShareImage() -> Element {
         });
     };
 
-    let ready = ready.is_some();
     // Two soft patches of light behind the page, in the colors of the best games.
-    let glow = use_hook(move || {
-        let ranked = state.check(state.db().ranked()).unwrap_or_default();
+    let glow = use_hook(|| {
         let color = |i: usize| {
             ranked.get(i.min(ranked.len().saturating_sub(1))).and_then(|g| g.cover_color.clone()).unwrap_or_else(|| crate::cover_color::NEUTRAL.to_string())
         };
@@ -150,15 +171,25 @@ pub fn ShareImage() -> Element {
             },
             div { class: "sheet share-sheet",
                 div {
-                    class: "share-card",
-                    // Its own width, so the title on it can be sized against it.
-                    style: shown.as_ref().map(|d| format!("width: min(760px, calc((100vh - 96px) * {:.5}))", d.picture.ratio)),
+                    class: if showing() { "share-card ready" } else { "share-card" },
+                    // Opens at its final size. The title on it is sized against its width.
+                    style: "width: min(760px, calc((100vh - 96px) * {ratio:.5})); aspect-ratio: {ratio:.5}",
+                    "aria-busy": if showing() || failed.read().is_some() { "false" } else { "true" },
+                    if !showing() && failed.read().is_none() {
+                        div { class: "spin", role: "img", "aria-label": "Making the image" }
+                    }
                     if let Some(shown) = &shown {
                         // All of them are on the page, so a switch shows its picture at once.
-                        for d in drawn() {
+                        for (i, d) in drawn().into_iter().enumerate() {
                             img {
                                 key: "{d.look:?}",
-                                class: if d.look == shown.look { "" } else { "off" },
+                                class: match (i == 0, d.look == shown.look) {
+                                    (true, true) => "first",
+                                    (true, false) => "first off",
+                                    (false, true) => "",
+                                    (false, false) => "off",
+                                },
+                                onload: move |_| showing.set(true),
                                 src: "{d.src}",
                                 alt: "Preview of the picture: your rankings as a cabinet",
                                 "aria-hidden": if d.look == shown.look { "false" } else { "true" },
@@ -167,8 +198,6 @@ pub fn ShareImage() -> Element {
                         {title_button(&shown.picture, title)}
                     } else if let Some(e) = failed() {
                         p { class: "soft", "Couldn't make the image: {e}" }
-                    } else {
-                        p { class: "soft", "Making the image… covers download the first time." }
                     }
                 }
                 div { class: "share-side",
@@ -181,7 +210,6 @@ pub fn ShareImage() -> Element {
                             maxlength: "40",
                             placeholder: DEFAULT_TITLE,
                             autocomplete: "off",
-                            "aria-describedby": "share-hint",
                             value: "{title}",
                             oninput: move |e| title.set(e.value()),
                             onchange: move |_| keep_title(),
@@ -205,18 +233,16 @@ pub fn ShareImage() -> Element {
                             }
                         }
                     }
-                    div { id: "share-hint", class: "soft", "Leave it empty for “{DEFAULT_TITLE}”." }
                     div { class: "row",
                         button {
                             class: "btn pri lg",
-                            disabled: !ready,
                             onmounted: move |e| async move {
                                 let _ = e.set_focus(true).await;
                             },
                             onclick: copy,
                             "Copy image"
                         }
-                        button { class: "btn lg", disabled: !ready, onclick: save, "Save as" }
+                        button { class: "btn lg", onclick: save, "Save as" }
                     }
                     div { class: "row share-more",
                         button {

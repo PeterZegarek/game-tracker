@@ -268,7 +268,7 @@ if (!window.gtDrag) {
     const ready = () => { if (!settled) { settled = true; watch.disconnect(); settle(d, 180); } };
     const watch = new MutationObserver(ready);
     watch.observe(d.area, { childList: true, subtree: true });
-    setTimeout(ready, 400);
+    setTimeout(ready, 1200);
     dioxus.send([d.id, zone.name, zone.games[n]?.id ?? null]);
   }
 

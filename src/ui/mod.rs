@@ -213,11 +213,15 @@ impl AppState {
             let ids: Vec<i64> = games.iter().map(|(_, igdb_id)| *igdb_id).collect();
             // Offline or a bad key: tried again at the next launch.
             let Ok(found) = crate::igdb::times_to_beat(&creds, &ids).await else { return };
-            for (id, igdb_id) in games {
-                let ttb = found.iter().find(|(g, _)| *g == igdb_id).map(|(_, t)| *t).unwrap_or_default();
-                let _ = db.set_time_to_beat(id, &ttb);
+            let times: Vec<_> = games
+                .into_iter()
+                .map(|(id, igdb_id)| (id, found.iter().find(|(g, _)| *g == igdb_id).map(|(_, t)| *t).unwrap_or_default()))
+                .collect();
+            // One save, off the window's thread: 50 separate ones froze the
+            // window for about 14 seconds on a hard disk.
+            if let Ok(Ok(())) = tokio::task::spawn_blocking(move || db.set_times_to_beat(&times)).await {
+                self.refresh();
             }
-            self.refresh();
         });
     }
 

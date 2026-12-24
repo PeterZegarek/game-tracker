@@ -1,12 +1,13 @@
-//! Data folder, backups, export, ratings display, platforms and IGDB keys.
+//! Visual options, data folder, backups, export, platforms and IGDB keys.
 
 use dioxus::prelude::*;
 
-use super::cabinet::{color_of, count_text, score_label, total_hours_text};
+use super::cabinet::{GameBox, SpineHours, color_of, count_text, score_label, total_hours_text};
 use super::{AppState, Modal};
 use crate::platforms::everyday_name;
 use crate::config::{Config, DB_FILE_NAME, RatingDisplay};
-use crate::db::Db;
+use crate::db::{Db, Game};
+use crate::shelf::Spot;
 use crate::{export, igdb};
 
 #[component]
@@ -46,6 +47,7 @@ pub fn SettingsView() -> Element {
             let new_db = folder.join(DB_FILE_NAME);
 
             if new_db.exists() {
+                state.db().release();
                 save_config(&|c| c.data_folder = Some(folder.clone()));
                 state.check(state.db().init());
                 state.notify(format!(
@@ -127,14 +129,16 @@ pub fn SettingsView() -> Element {
         });
     };
 
-    // A live sample of a shelf edge, with your own 7s.
-    let sevens: Vec<&crate::db::Game> = all.iter().filter(|g| g.rating == Some(7)).collect();
-    let sample_hours: f64 = sevens.iter().filter_map(|g| g.hours).sum();
-    let mut sample_info = count_text(sevens.len());
+    // The sample shelf: your 7s, or else the best score that has games.
+    let ranked = state.check(db.ranked()).unwrap_or_default();
+    let sample_score = if ranked.iter().any(|g| g.rating == Some(7)) { Some(7) } else { ranked.first().and_then(|g| g.rating) };
+    let sample: Vec<Game> = ranked.into_iter().filter(|g| g.rating == sample_score).collect();
+    let sample_hours: f64 = sample.iter().filter_map(|g| SpineHours::Mine.of(g)).sum();
+    let mut sample_info = count_text(sample.len());
     if sample_hours > 0.0 && !config.hide_hours {
         sample_info = format!("{sample_info}, {}", total_hours_text(sample_hours));
     }
-    let sample_color = sevens.first().map(|g| color_of(g)).unwrap_or_else(|| crate::cover_color::NEUTRAL.to_string());
+    let sample_color = sample.first().map(color_of).unwrap_or_default();
     let stars = config.rating_display == RatingDisplay::Stars;
     let last = match last_backup {
         Some(when) => format!("Last backup: {when}. Each one is a dated copy."),
@@ -159,44 +163,69 @@ pub fn SettingsView() -> Element {
             div { class: "cab settings-cab",
                 section { class: "set",
                     div {
-                        h3 { "Ratings" }
-                        p { class: "soft set-note", "Saved as 1 to 10 either way. Stars show half the score." }
+                        h3 { "Visual options" }
+                        p { class: "soft set-note", "How your shelves look and move." }
                     }
                     div {
-                        div { class: "row", role: "group", "aria-label": "Show ratings as",
-                            button {
-                                class: if !stars { "btn on" } else { "btn" },
-                                "aria-pressed": if !stars { "true" } else { "false" },
-                                onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::OutOfTen),
-                                "1 to 10"
-                            }
-                            button {
-                                class: if stars { "btn on" } else { "btn" },
-                                "aria-pressed": if stars { "true" } else { "false" },
-                                onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::Stars),
-                                "Stars"
+                        if let Some(score) = sample_score {
+                            div { class: "sample", "aria-hidden": "true",
+                                // Boxes that don't fit wrap out of sight.
+                                div { class: "line",
+                                    for game in sample {
+                                        GameBox {
+                                            key: "{game.id}",
+                                            hours: if config.hide_hours { None } else { SpineHours::Mine.of(&game) },
+                                            game,
+                                            height: 114.0,
+                                            spot: Spot { index: 0, front: true, flip: false },
+                                            kind: SpineHours::Mine,
+                                            margin: 12.0,
+                                            drag: false,
+                                            sample: true,
+                                        }
+                                    }
+                                }
+                                div {
+                                    class: "slab",
+                                    style: "background: linear-gradient({sample_color}38, {sample_color}14), #ffffff17; --lip: #ffffff80",
+                                    b { style: if stars { "font-size: 32px; min-width: 132px" } else { "font-size: 32px; min-width: 46px" }, {score_label(score, config.rating_display)} }
+                                    span { "{sample_info}" }
+                                }
                             }
                         }
-                        div {
-                            class: "slab sample-edge",
-                            style: "background: linear-gradient({sample_color}38, {sample_color}14), #ffffff17; --lip: #ffffff80",
-                            b { style: if stars { "font-size: 32px; min-width: 132px" } else { "font-size: 32px; min-width: 46px" }, {score_label(7, config.rating_display)} }
-                            span { "{sample_info}" }
-                        }
-                    }
-                }
-                section { class: "set",
-                    div {
-                        h3 { "Animations" }
-                        p { class: "soft set-note", "Boxes fly off the shelf, lift and tilt. They also stay still when Windows is set to show fewer animations." }
-                    }
-                    div { class: "row",
-                        button {
-                            class: "btn",
-                            "aria-pressed": if config.no_animations { "false" } else { "true" },
-                            onclick: move |_| state.change_config(|c| c.no_animations = !c.no_animations),
-                            span { class: if config.no_animations { "track" } else { "track on" }, "aria-hidden": "true", span { class: "knob" } }
-                            "Animations"
+                        div { class: "opts",
+                            div { class: "opt",
+                                span {
+                                    b { "Ratings" }
+                                    span { class: "soft", "Saved as 1 to 10 either way. Stars show half the score." }
+                                }
+                                div { class: "row", role: "group", "aria-label": "Show ratings as",
+                                    button {
+                                        class: if !stars { "btn on" } else { "btn" },
+                                        "aria-pressed": if !stars { "true" } else { "false" },
+                                        onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::OutOfTen),
+                                        "1 to 10"
+                                    }
+                                    button {
+                                        class: if stars { "btn on" } else { "btn" },
+                                        "aria-pressed": if stars { "true" } else { "false" },
+                                        onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::Stars),
+                                        "Stars"
+                                    }
+                                }
+                            }
+                            Switch {
+                                name: "Hours",
+                                about: "On the spines, and added up on the shelf edges.",
+                                on: !config.hide_hours,
+                                onclick: move |_| state.change_config(|c| c.hide_hours = !c.hide_hours),
+                            }
+                            Switch {
+                                name: "Animations",
+                                about: "Boxes fly off the shelf, lift and tilt. They also stay still when Windows is set to show fewer animations.",
+                                on: !config.no_animations,
+                                onclick: move |_| state.change_config(|c| c.no_animations = !c.no_animations),
+                            }
                         }
                     }
                 }
@@ -285,6 +314,24 @@ pub fn SettingsView() -> Element {
                     }
                 }
             }
+        }
+    }
+}
+
+/// One of the visual options. The whole row can be pressed.
+#[component]
+fn Switch(name: &'static str, about: &'static str, on: bool, onclick: EventHandler<MouseEvent>) -> Element {
+    rsx! {
+        button {
+            class: "opt",
+            role: "switch",
+            "aria-checked": if on { "true" } else { "false" },
+            onclick: move |e| onclick.call(e),
+            span {
+                b { "{name}" }
+                span { class: "soft", "{about}" }
+            }
+            span { class: if on { "track on" } else { "track" }, "aria-hidden": "true", span { class: "knob" } }
         }
     }
 }

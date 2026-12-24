@@ -3,6 +3,11 @@
 //! A new connection is opened for each operation. That keeps the code simple,
 //! and SQLite opens a local file in well under a millisecond.
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::Duration;
 use crate::igdb::TimeToBeat;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -293,6 +298,52 @@ pub struct Db {
     path: PathBuf,
 }
 
+/// Saving straight into games.sqlite waits for the disk several times, about a
+/// quarter of a second on a hard disk, with the window frozen meanwhile. So
+/// saves go to games.sqlite-wal first, in order, which is quick and survives
+/// the app closing or crashing. Only a power cut can lose the last second or
+/// so, never damage the file. A thread moves them into games.sqlite about a
+/// second after the last one and empties the -wal file, so games.sqlite stays
+/// the one file that matters.
+struct Keeper {
+    /// Told about every save.
+    saved: Sender<()>,
+    thread: JoinHandle<()>,
+}
+
+static KEEPERS: Mutex<BTreeMap<PathBuf, Keeper>> = Mutex::new(BTreeMap::new());
+
+/// How long it has to be quiet before saves are moved.
+const QUIET: Duration = Duration::from_secs(1);
+
+/// Runs until the keeper is released. Holding `conn` open also keeps SQLite
+/// from doing the move itself every time the app closes a connection.
+fn keep(conn: Connection, saves: Receiver<()>) {
+    let _ = conn.busy_timeout(Duration::from_millis(100));
+    // Whatever was left when the app last closed.
+    let mut moved = move_saves(&conn);
+    loop {
+        let next = if moved { saves.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { saves.recv_timeout(QUIET) };
+        match next {
+            Ok(()) => moved = false,
+            Err(RecvTimeoutError::Timeout) => moved = move_saves(&conn),
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    move_saves(&conn);
+}
+
+/// False when something else was using the file; then it's tried again.
+fn move_saves(conn: &Connection) -> bool {
+    // The slow part, which lets the app save meanwhile. Then emptying is quick.
+    let _ = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)).is_ok_and(|busy| busy == 0)
+}
+
+fn is_wal(conn: &Connection) -> bool {
+    conn.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0)).is_ok_and(|mode| mode == "wal")
+}
+
 impl Db {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Db { path: path.into() }
@@ -307,10 +358,46 @@ impl Db {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let conn = Connection::open(&self.path).map_err(err)?;
+        let mut conn = Connection::open(&self.path).map_err(err)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(err)?;
+        if let Some(keeper) = KEEPERS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.path) {
+            // The keeper does the waiting for the disk and the moving.
+            conn.execute_batch("PRAGMA synchronous = OFF; PRAGMA wal_autocheckpoint = 0;").map_err(err)?;
+            let saved = keeper.saved.clone();
+            let _ = conn.commit_hook(Some(move || {
+                let _ = saved.send(());
+                false // don't stop the save
+            }));
+        }
         Ok(conn)
+    }
+
+    /// Switches to WAL mode and starts this file's keeper. Folders that can't
+    /// do WAL, such as some network drives, keep saving the slower way.
+    fn start_keeper(&self) {
+        let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
+        if keepers.contains_key(&self.path) {
+            return;
+        }
+        let Ok(conn) = Connection::open(&self.path) else { return };
+        let _ = conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()));
+        if !is_wal(&conn) {
+            return;
+        }
+        let (saved, saves) = channel();
+        let thread = std::thread::spawn(move || keep(conn, saves));
+        keepers.insert(self.path.clone(), Keeper { saved, thread });
+    }
+
+    /// Writes everything into the one file and lets go of it, before it's
+    /// replaced or removed. `init` picks it up again.
+    pub fn release(&self) {
+        let keeper = KEEPERS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.path);
+        if let Some(Keeper { saved, thread }) = keeper {
+            drop(saved);
+            let _ = thread.join();
+        }
     }
 
     /// Creates the database if needed and applies any pending migrations.
@@ -326,6 +413,8 @@ impl Db {
                 .map_err(err)?;
             tx.commit().map_err(err)?;
         }
+        drop(conn);
+        self.start_keeper();
         Ok(())
     }
 
@@ -474,16 +563,23 @@ impl Db {
         Ok(())
     }
 
-    /// Stores IGDB's times. No report at all counts as zero people, so it
-    /// isn't asked for again at every launch.
     pub fn set_time_to_beat(&self, id: i64, ttb: &TimeToBeat) -> DbResult<()> {
-        let conn = self.connect()?;
-        conn.execute(
-            "UPDATE games SET ttb_hastily = ?2, ttb_normally = ?3, ttb_completely = ?4, ttb_count = ?5 WHERE id = ?1",
-            params![id, ttb.hastily, ttb.normally, ttb.completely, ttb.count.unwrap_or(0)],
-        )
-        .map_err(err)?;
-        Ok(())
+        self.set_times_to_beat(&[(id, *ttb)])
+    }
+
+    /// Stores IGDB's times, all in one save. No report at all counts as zero
+    /// people, so it isn't asked for again at every launch.
+    pub fn set_times_to_beat(&self, times: &[(i64, TimeToBeat)]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        for (id, ttb) in times {
+            tx.execute(
+                "UPDATE games SET ttb_hastily = ?2, ttb_normally = ?3, ttb_completely = ?4, ttb_count = ?5 WHERE id = ?1",
+                params![id, ttb.hastily, ttb.normally, ttb.completely, ttb.count.unwrap_or(0)],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)
     }
 
     /// Games saved before IGDB's number of reports was kept: (id, IGDB id).
@@ -498,11 +594,14 @@ impl Db {
 
     /// Stores the color found in a game's cover. Leaves `updated_at` alone,
     /// because the Paused, Wishlist and Dropped shelves sort by it.
-    pub fn set_cover_color(&self, id: i64, color: &str) -> DbResult<()> {
-        let conn = self.connect()?;
-        conn.execute("UPDATE games SET cover_color = ?2 WHERE id = ?1", params![id, color])
-            .map_err(err)?;
-        Ok(())
+    pub fn set_cover_colors(&self, colors: &[(i64, String)]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        for (id, color) in colors {
+            tx.execute("UPDATE games SET cover_color = ?2 WHERE id = ?1", params![id, color])
+                .map_err(err)?;
+        }
+        tx.commit().map_err(err)
     }
 
     /// Games that have cover art but no color yet: (id, cover url).
@@ -698,7 +797,11 @@ impl Db {
             .map_err(|_| "That file isn't a Game Tracker backup".to_string())?;
         if self.path.exists() {
             self.backup_to(safety_copy)?;
-            std::fs::remove_file(&self.path).map_err(|e| e.to_string())?;
+            self.release();
+            if let Err(e) = std::fs::remove_file(&self.path) {
+                self.start_keeper();
+                return Err(e.to_string());
+            }
         }
         Db::new(backup).backup_to(&self.path)?;
         self.init()
@@ -781,7 +884,7 @@ mod tests {
         conn.execute("UPDATE games SET updated_at = '2020-01-01 00:00:00'", []).unwrap();
         let stale = db.get(id).unwrap().unwrap(); // form opened before the color was found
         assert_eq!(db.missing_colors().unwrap(), [(id, "https://x/a.jpg".to_string())]);
-        db.set_cover_color(id, "#aa3311").unwrap();
+        db.set_cover_colors(&[(id, "#aa3311".to_string())]).unwrap();
         let game = db.get(id).unwrap().unwrap();
         assert_eq!(game.cover_color.as_deref(), Some("#aa3311"));
         assert_eq!(game.updated_at, "2020-01-01 00:00:00");
@@ -847,6 +950,31 @@ mod tests {
         db.restore_from(old.path(), &db.path().with_file_name("safety.sqlite")).unwrap();
         assert_eq!(db.all().unwrap()[0].title, "Old");
         assert!(db.my_platforms().unwrap().is_empty());
+    }
+
+    #[test]
+    fn saves_end_up_in_the_one_file() {
+        let db = temp_db();
+        let wal = PathBuf::from(format!("{}-wal", db.path().display()));
+        let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+        add(&db, "A", Status::Backlog);
+        // Saved, but not moved yet: only the -wal file has it.
+        assert!(size(&wal) > 0);
+        for _ in 0..100 {
+            if size(&wal) == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(size(&wal), 0);
+        let copy = db.path().with_file_name("copy.sqlite");
+        std::fs::copy(db.path(), &copy).unwrap();
+        assert_eq!(Db::new(&copy).all().unwrap().len(), 1);
+        // Letting go moves the rest right away and leaves nothing beside it.
+        add(&db, "B", Status::Backlog);
+        db.release();
+        assert!(!wal.exists());
+        assert_eq!(db.all().unwrap().len(), 2);
     }
 
     #[test]
