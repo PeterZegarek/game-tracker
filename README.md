@@ -5,12 +5,16 @@ shown as boxes on lit shelves. **Windows only.** You're welcome to download and 
 
 ![Rankings: finished games as boxes on lit shelves, one shelf per rank](docs/screenshots/rankings.jpg)
 
+Scores can show as **1 to 10**, **stars** or **ranks**. You can switch any time in Settings:
+
+![The same shelf scored as 9, as four and a half stars, and as Legendary](docs/screenshots/scores.jpg)
+
 | | |
 | --- | --- |
 | ![The backlog page, with Now playing on top](docs/screenshots/backlog.jpg) | ![A game's page, with its box, rank, dates and thoughts](docs/screenshots/game.jpg) |
 | **Backlog & lists:** what you're playing, what's next, and your wishlist. | **A game's page:** its rank, and your hours, dates and thoughts if you add them. |
 | ![Finishing a game and picking its rank](docs/screenshots/finish.jpg) | ![A picture of the whole cabinet, ready to share](docs/screenshots/share.jpg) |
-| **Finishing a game:** pick a rank and place it on the shelf. Scores can also show as 1 to 10 or stars. | **Share image:** all your rated games in one picture. |
+| **Finishing a game:** pick a rank and place it on the shelf. | **Share image:** all your rated games in one picture. |
 
 The games, scores and hours in these pictures are examples.
 
