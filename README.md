@@ -30,7 +30,14 @@ Choose **More info**, then **Run anyway**. All the code is here if you'd like to
 
 Everything is saved in one file on your computer (`Documents\GameTracker\games.sqlite`
 unless you move it in Settings), with dated copies from the **Back up** button.
-Only game searches and covers go online, plus Steam hours if you link Steam.
+Only game searches and covers go online, plus Steam hours if you link Steam. Each time it
+opens, the app also asks GitHub whether there's a newer version.
+
+### Updates
+
+When there is one, an **Update** button shows up at the top. Press it and the app backs up
+your games, installs the new version and reopens. It never updates by itself. The app only
+accepts updates signed by the author's key.
 
 ### Linking Steam (optional)
 
@@ -48,4 +55,5 @@ Game info and covers come from [IGDB](https://www.igdb.com).
   On Linux, first install `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev`.
 - Test: `cargo test`
 - New installer: bump `version` in `Cargo.toml`, push, then run the **Windows installer**
-  GitHub Action. It publishes a release with the installer.
+  GitHub Action. It signs the installer with the `UPDATE_KEY` secret and publishes a release,
+  which every installed copy then offers as an update.

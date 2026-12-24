@@ -11,6 +11,7 @@ mod picker;
 mod settings;
 mod share;
 mod steam;
+mod update;
 
 use dioxus::prelude::*;
 
@@ -106,6 +107,8 @@ pub enum Modal {
     Share,
     /// The first look at what Steam would fill in.
     SteamFill,
+    /// Downloading and installing a newer version.
+    Update,
 }
 
 /// State shared by the whole app. Signals are cheap handles, so this is `Copy`.
@@ -126,6 +129,8 @@ pub struct AppState {
     pub steam: Signal<steam::SteamStatus>,
     /// A Steam account being linked, until its first look is confirmed.
     pub linking: Signal<Option<crate::steam::Link>>,
+    /// A newer version of the app, once one is found.
+    pub update: Signal<Option<crate::update::Release>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -310,6 +315,7 @@ pub fn App() -> Element {
         toast: Signal::new(None),
         steam: Signal::new(Default::default()),
         linking: Signal::new(None),
+        update: Signal::new(None),
     });
 
     // Covers are served from the data folder's cache, downloading on first use.
@@ -359,6 +365,7 @@ pub fn App() -> Element {
         state.fill_colors();
         state.fill_reports();
         state.check_steam(false);
+        state.check_update();
         // The big box on a game's page turns with the mouse. Done in the page
         // so mouse moves don't go through Rust.
         document::eval(TILT_JS);
@@ -399,6 +406,7 @@ pub fn App() -> Element {
                 Some(Modal::Platforms) => rsx! { picker::PlatformPicker {} },
                 Some(Modal::Share) => rsx! { share::ShareImage {} },
                 Some(Modal::SteamFill) => rsx! { steam::SteamFill {} },
+                Some(Modal::Update) => rsx! { update::UpdatePage {} },
                 None => rsx! {},
             }
             ToastView {}
@@ -433,6 +441,7 @@ fn TopBar() -> Element {
                 button { class: tab(View::Lists), onclick: move |_| go(View::Lists), "Backlog & lists" }
             }
             span { class: "fill" }
+            update::UpdateButton {}
             button { class: "btn find", onclick: move |_| state.modal.set(Some(Modal::Add)),
                 {icon_search()}
                 "Find or add a game"

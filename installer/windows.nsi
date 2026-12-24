@@ -1,6 +1,8 @@
 ; Game Tracker installer: the Dioxus CLI's default NSIS template, plus
 ;  - removes any earlier installed copy of the app before installing,
 ;  - asks you to close the app first if it's running,
+;  - run with /S /UPDATE by the app itself (src/update.rs): waits for the app to
+;    close, replaces it in place and opens the new one,
 ;  - always installs to the same folder (no folder page), so copies don't pile up.
 ; Your games, backups and settings live elsewhere (your data folder and
 ; %APPDATA%\GameTracker), and nothing here touches them.
@@ -72,6 +74,9 @@ VIAddVersionKey "LegalCopyright" "{{copyright}}"
 !insertmacro MUI_LANGUAGE "{{this}}"
 {{/each}}
 
+; 1 when the app is updating itself.
+Var Updating
+
 ; Installer section
 Section "Install"
     SetOutPath $INSTDIR
@@ -95,8 +100,11 @@ Section "Install"
     CreateShortcut "$SMPROGRAMS\{{start_menu_folder}}\{{product_name}}.lnk" "$INSTDIR\{{main_binary_name}}"
     CreateShortcut "$SMPROGRAMS\{{start_menu_folder}}\Uninstall {{product_name}}.lnk" "$INSTDIR\uninstall.exe"
 
-    ; Create Desktop shortcut
-    CreateShortcut "$DESKTOP\{{product_name}}.lnk" "$INSTDIR\{{main_binary_name}}"
+    ; Create Desktop shortcut. An update leaves the desktop as it is, in case
+    ; you moved or deleted it.
+    ${If} $Updating == 0
+        CreateShortcut "$DESKTOP\{{product_name}}.lnk" "$INSTDIR\{{main_binary_name}}"
+    ${EndIf}
 
     ; Write registry keys for Add/Remove Programs
     WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" \
@@ -123,6 +131,11 @@ Section "Install"
     {{webview_install_code}}
     {{/if}}
 
+    ; The app says how it went: it compares this version with its own.
+    ${If} $Updating == 1
+        Exec '"$INSTDIR\{{main_binary_name}}" --updated={{version}}'
+    ${EndIf}
+
 SectionEnd
 
 
@@ -139,6 +152,29 @@ SectionEnd
         ${EndIf}
         MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Game Tracker is open. Close it, then press Retry." IDRETRY +2
         Abort
+    ${Loop}
+!macroend
+
+; Waits up to a minute for the app that started this update to close. Windows
+; only lets its file be opened for writing once it has.
+!macro WaitForFile
+    StrCpy $1 0
+    ${Do}
+        ${IfNot} ${FileExists} "$INSTDIR\{{main_binary_name}}"
+            ${Break}
+        ${EndIf}
+        ClearErrors
+        FileOpen $0 "$INSTDIR\{{main_binary_name}}" a
+        ${IfNot} ${Errors}
+            FileClose $0
+            ${Break}
+        ${EndIf}
+        IntOp $1 $1 + 1
+        ${If} $1 > 240
+            MessageBox MB_OK|MB_ICONEXCLAMATION "Game Tracker is still open, so it wasn't updated. Close it, open it again and press Update."
+            Abort
+        ${EndIf}
+        Sleep 250
     ${Loop}
 !macroend
 
@@ -161,6 +197,16 @@ FunctionEnd
 
 Function .onInit
     SetShellVarContext current
+    StrCpy $Updating 0
+    ${GetParameters} $R1
+    ClearErrors
+    ${GetOptions} $R1 "/UPDATE" $R2
+    ${IfNot} ${Errors}
+        ; The new version goes over the old one, so there is always one installed.
+        StrCpy $Updating 1
+        !insertmacro WaitForFile
+        Return
+    ${EndIf}
     !insertmacro WaitForAppToClose
     ; The copy recorded in Add/Remove Programs, wherever it was installed.
     ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" "InstallLocation"

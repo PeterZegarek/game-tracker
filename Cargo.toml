@@ -1,6 +1,6 @@
 [package]
 name = "game-tracker"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Local-first desktop game tracker"
 publish = false
@@ -23,6 +23,8 @@ ab_glyph = "0.2"
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.22"
+ssh-key = { version = "0.7.1", default-features = false, features = ["ed25519", "alloc"] }
+sha2 = "0.11.3"
 
 [profile.dev]
 # Keeps debug builds fast while making dependencies reasonably quick at runtime.

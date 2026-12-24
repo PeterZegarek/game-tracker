@@ -14,6 +14,7 @@ mod shelf;
 mod steam;
 mod swords;
 mod ui;
+mod update;
 
 use dioxus::desktop::tao::window::Icon;
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder, icon_from_memory};
