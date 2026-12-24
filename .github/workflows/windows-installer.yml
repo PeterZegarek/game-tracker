@@ -2,7 +2,7 @@
 # it as a GitHub release named after the version in Cargo.toml.
 # Runs when a version tag like v0.2.0 is pushed, or by hand from the Actions tab
 # (Actions > Windows installer > Run workflow).
-name: Quick 0.7.1 (draft)
+name: 0.7.1 (draft)
 
 on:
   push:
@@ -14,10 +14,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    env:
-      # Quicker to build, for this one version only.
-      CARGO_PROFILE_RELEASE_LTO: "false"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -91,7 +87,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', needs.build.outputs.version) }}
-          target_commitish: next
+          target_commitish: main
           draft: true
           fail_on_unmatched_files: true
           files: |
