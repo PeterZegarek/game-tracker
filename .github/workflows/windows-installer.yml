@@ -79,13 +79,13 @@ jobs:
           name: GameTracker-windows-installer
           path: installer-out
 
-      # Users may already have it, and this would swap in a file nobody tried.
-      - name: Stop if this version is already out
+      # Someone may have it or be trying it, and this would swap the file.
+      - name: Stop if this version is already published
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq .prerelease 2>/dev/null)" = false ]; then
-            echo "::error::v$VERSION is already released. Raise the version in Cargo.toml."
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --silent 2>/dev/null; then
+            echo "::error::v$VERSION is already published. Raise the version in Cargo.toml."
             exit 1
           fi
 
