@@ -344,8 +344,9 @@ impl Db {
         let order = match status {
             Status::Backlog => "backlog_pos IS NULL, backlog_pos, id",
             Status::Finished => "rating IS NULL, rating DESC, rank_in_score, title COLLATE NOCASE",
-            // Newest start last, where the next one goes. Games with no start date go first.
-            Status::Playing => "start_date IS NOT NULL, start_date, id",
+            // The last one started goes last, on the dashed spot where it was
+            // dropped. Games from before 0.4.0 have no place and go by start date.
+            Status::Playing => "backlog_pos IS NOT NULL, backlog_pos, start_date IS NOT NULL, start_date, id",
             // The order you dragged them into, with newcomers in front.
             _ => "backlog_pos IS NOT NULL, backlog_pos, updated_at DESC, id DESC",
         };
@@ -377,13 +378,15 @@ impl Db {
     pub fn insert(&self, game: &NewGame, status: Status) -> DbResult<i64> {
         let conn = self.connect()?;
         let backlog_pos = match status {
-            Status::Backlog => Some(next_position(&conn, SortColumn::Backlog, None)?),
+            Status::Backlog | Status::Playing => Some(next_position(&conn, SortColumn::Backlog, None)?),
             _ => None,
         };
+        // Same as starting a game later: it starts today.
+        let start_date = (status == Status::Playing).then(|| chrono::Local::now().format("%Y-%m-%d").to_string());
         conn.execute(
             "INSERT INTO games (igdb_id, title, cover_url, release_year, owned_on, catalog_platforms,
-                                status, backlog_pos)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                status, backlog_pos, start_date)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 game.igdb_id,
                 game.title.trim(),
@@ -392,7 +395,8 @@ impl Db {
                 join_ids(&game.owned_on),
                 join_ids(&game.catalog_platforms),
                 status.as_str(),
-                backlog_pos
+                backlog_pos,
+                start_date
             ],
         )
         .map_err(|e| match e {
@@ -418,7 +422,8 @@ impl Db {
         // A finished game only has a place on the Not rated shelf.
         let same_list = game.status == old.status && (game.status != Status::Finished || game.rating == old.rating);
         let mut backlog_pos = old.backlog_pos.filter(|_| same_list);
-        if game.status == Status::Backlog && backlog_pos.is_none() {
+        let started = game.status == Status::Playing && old.status != Status::Playing;
+        if started || (game.status == Status::Backlog && backlog_pos.is_none()) {
             backlog_pos = Some(next_position(&conn, SortColumn::Backlog, None)?);
         }
 
@@ -432,7 +437,7 @@ impl Db {
 
         // Starting a game stamps today's date unless one was already set.
         let mut start_date = non_empty(&game.start_date).map(str::to_string);
-        if game.status == Status::Playing && old.status != Status::Playing && start_date.is_none() {
+        if started && start_date.is_none() {
             start_date = Some(chrono::Local::now().format("%Y-%m-%d").to_string());
         }
 
@@ -804,13 +809,23 @@ mod tests {
         let undated = add(&db, "Undated", Status::Playing);
         let new = add(&db, "New", Status::Playing);
         let conn = db.connect().unwrap();
+        // Saved before 0.4.0, so without a place.
+        conn.execute("UPDATE games SET backlog_pos = NULL", []).unwrap();
         conn.execute("UPDATE games SET start_date = '2026-11-01' WHERE id = ?1", [old]).unwrap();
         conn.execute("UPDATE games SET start_date = '2026-12-14' WHERE id = ?1", [new]).unwrap();
         conn.execute("UPDATE games SET start_date = NULL WHERE id = ?1", [undated]).unwrap();
         // Editing a game must not move it.
         conn.execute("UPDATE games SET updated_at = '2099-01-01' WHERE id = ?1", [old]).unwrap();
-        let ids: Vec<i64> = db.by_status(Status::Playing).unwrap().iter().map(|g| g.id).collect();
-        assert_eq!(ids, [undated, old, new]);
+        let order = || db.by_status(Status::Playing).unwrap().iter().map(|g| g.id).collect::<Vec<_>>();
+        assert_eq!(order(), [undated, old, new]);
+        // One added now goes last, and so does a paused one picked up again,
+        // which keeps the day it was first started.
+        let added = add(&db, "Added", Status::Playing);
+        assert!(db.get(added).unwrap().unwrap().start_date.is_some());
+        db.set_status(old, Status::Paused).unwrap();
+        db.place_in_status(old, Status::Playing, None).unwrap();
+        assert_eq!(order(), [undated, new, added, old]);
+        assert_eq!(db.get(old).unwrap().unwrap().start_date.as_deref(), Some("2026-11-01"));
     }
 
     #[test]
