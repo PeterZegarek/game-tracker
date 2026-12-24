@@ -1,0 +1,23 @@
+# Throwaway: tries a real update on Windows against a pretend release. Publishes nothing.
+name: Key test
+on:
+  push:
+    branches: [key-test]
+permissions:
+  contents: read
+jobs:
+  secret:
+    # Does the real UPDATE_KEY belong to assets/update-key.pub? Signs a dummy that goes nowhere.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+
+      - name: Try the real key
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          mkdir d; echo dummy > d/GameTracker_0.0.0_x64-setup.exe
+          bash installer/sign.sh d 0.0.0
