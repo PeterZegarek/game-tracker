@@ -339,7 +339,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .share-card img.off { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 /* The first picture fades in; after that a switch swaps at once. */
 .share-card:not(.ready) :is(img, .share-title) { opacity: 0; }
-.ready :is(.first:not(.off), .share-title) { animation: show .18s ease-out; }
+.ready :is(.first, .share-title) { animation: show .18s ease-out; }
 /* Waits a quarter second, then fades in, so a quick load never flashes it. */
 .spin { position: absolute; width: 48px; height: 48px; border-radius: 50%; border: 5px solid #ffffff2e; border-top-color: #fff; animation: turn .8s linear infinite, show .3s ease-out .25s backwards; }
 @keyframes turn { to { transform: rotate(360deg); } }
