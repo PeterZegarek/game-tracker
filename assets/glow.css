@@ -422,6 +422,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .credit-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
 
 /* ---- Updating the app ---- */
+.upd-to { white-space: pre; }
+@media (max-width: 1080px) { .upd-to { display: none; } .top:has(.pri) .find { min-width: 0; } }
 .upd { position: relative; margin: auto; width: min(520px, 88vw); display: grid; justify-items: start; gap: 20px; }
 .upd h2 { font-size: 36px; line-height: 1.1; }
 .upd p { font-size: 17px; line-height: 1.5; margin: 0; }

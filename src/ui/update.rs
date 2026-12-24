@@ -9,10 +9,15 @@ use crate::update::{self, RELEASES};
 impl AppState {
     /// Looks for a newer version, and says how the last update went.
     pub fn check_update(self) {
-        match update::just_updated() {
-            Some(Ok(text)) => self.notify(text),
-            Some(Err(text)) => self.error(text),
-            None => {}
+        if let Some(went) = update::just_updated() {
+            spawn(async move {
+                // Once the window is up, or it could be over before it's seen.
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                match went {
+                    Ok(text) => self.notify(text),
+                    Err(text) => self.error(text),
+                }
+            });
         }
         let mut found = self.update;
         spawn(async move {
@@ -34,7 +39,7 @@ pub fn UpdateButton() -> Element {
             class: "btn pri",
             title: "Backs up your games, then installs {release.version} and reopens",
             onclick: move |_| state.modal.set(Some(Modal::Update)),
-            "Update to {release.version}"
+            span { "Update" span { class: "upd-to", " to {release.version}" } }
         }
     }
 }
