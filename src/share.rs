@@ -103,9 +103,9 @@ fn box_height(score: i64) -> f32 {
     }
 }
 
-/// The shelf edge, taller with swords so they can be made out.
+/// The shelf edge, taller with ranks so they can be made out.
 fn edge_height(display: RatingDisplay) -> f32 {
-    if display == RatingDisplay::Swords { 60.0 } else { 46.5 }
+    if display == RatingDisplay::Ranks { 60.0 } else { 46.5 }
 }
 
 /// Space between boxes, and above the boxes, on a shelf.
@@ -486,7 +486,7 @@ fn draw_shelf(
     let mid = top + s.edge / 2.0;
     match display {
         RatingDisplay::Stars => stars(img, s.score, cx + cw / 2.0, mid, 26.0, WHITE),
-        RatingDisplay::Swords => sword(img, fonts, s.score, cx + cw / 2.0, mid),
+        RatingDisplay::Ranks => rank(img, fonts, s.score, cx + cw / 2.0, mid),
         RatingDisplay::OutOfTen => {
             let size = s.edge * 0.66;
             let label = s.score.to_string();
@@ -496,12 +496,12 @@ fn draw_shelf(
     }
 }
 
-/// Draws a score's sword and its name, centered together on (cx, cy).
-fn sword(img: &mut RgbaImage, fonts: &Fonts, score: i64, cx: f32, cy: f32) {
+/// Draws a score's rank and its name, centered together on (cx, cy).
+fn rank(img: &mut RgbaImage, fonts: &Fonts, score: i64, cx: f32, cy: f32) {
     let (side, gap, size) = (56.0, 12.0, 31.0);
-    let name = crate::swords::name(score);
+    let name = crate::ranks::name(score);
     let left = cx - (side + gap + measure(&fonts.heavy, name, size)) / 2.0;
-    if let Ok(art) = image::load_from_memory(crate::swords::big(score)) {
+    if let Ok(art) = image::load_from_memory(crate::ranks::small(score)) {
         // Shrunk with its colors weighted by opacity, or the see-through
         // pixels round it would leave a dark rim.
         let mut art = art.to_rgba32f();
@@ -1347,8 +1347,8 @@ mod tests {
     #[test]
     fn size_is_known_before_drawing() {
         let games: Vec<Game> = (0..30).map(|i| game(i, "Hades", 10 - i % 4, false)).collect();
-        let (numbers, swords) = (RatingDisplay::OutOfTen, RatingDisplay::Swords);
-        for (display, hours_on, strip_on) in [(numbers, true, true), (numbers, false, false), (swords, true, false), (swords, false, true)] {
+        let (numbers, ranks) = (RatingDisplay::OutOfTen, RatingDisplay::Ranks);
+        for (display, hours_on, strip_on) in [(numbers, true, true), (numbers, false, false), (ranks, true, false), (ranks, false, true)] {
             let img = render(&games, &HashMap::new(), display, "", hours_on, strip_on);
             assert_eq!(ratio(&games, display, hours_on, strip_on), img.width() as f64 / img.height() as f64);
         }

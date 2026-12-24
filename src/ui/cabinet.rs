@@ -145,7 +145,7 @@ pub fn spoken_name(game: &Game, display: RatingDisplay, hours: Option<f64>, kind
         parts.push(match display {
             RatingDisplay::OutOfTen => format!("{r} out of 10"),
             RatingDisplay::Stars => super::format_rating(r, display),
-            RatingDisplay::Swords => format!("{}, {r} out of 10", super::format_rating(r, display)),
+            RatingDisplay::Ranks => format!("{}, {r} out of 10", super::format_rating(r, display)),
         });
     }
     if let Some(h) = hours {
@@ -499,11 +499,11 @@ pub fn score_style(display: RatingDisplay) -> &'static str {
     match display {
         RatingDisplay::OutOfTen => "font-size: 32px; min-width: 46px",
         RatingDisplay::Stars => "font-size: 32px; min-width: 132px",
-        RatingDisplay::Swords => "min-width: 204px",
+        RatingDisplay::Ranks => "min-width: 204px",
     }
 }
 
-/// The big label on a score's shelf edge: the number, stars, or a sword.
+/// The big label on a score's shelf edge: the number, stars, or a rank.
 pub fn score_label(score: i64, display: RatingDisplay) -> Element {
     rsx! { Rating { rating: score, display, star: 24 } }
 }

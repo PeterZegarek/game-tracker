@@ -1,32 +1,33 @@
-//! The ten swords that can stand in for scores, 1 to 10. Each has a small
+//! The ten ranks that can stand in for scores, 1 to 10. Each has a small
 //! picture for anything up to 64 pixels, and a big one for the rest.
 
 pub const NAMES: [&str; 10] = [
-    "Stick",
-    "Spoon",
-    "Butter knife",
-    "Rusty sword",
-    "Shortsword",
-    "Longsword",
-    "Katana",
-    "Greatsword",
-    "Frostbrand",
-    "Excalibur",
+    "Scrap",
+    "Tarnished",
+    "Dull",
+    "Rough",
+    "Solid",
+    "Gleaming",
+    "Prized",
+    "Crowned",
+    "Legendary",
+    "Masterpiece",
 ];
 
 macro_rules! pictures {
     ($end:literal: $($n:literal)*) => {
-        [$(include_bytes!(concat!("../assets/swords/", $n, $end)).as_slice()),*]
+        [$(include_bytes!(concat!("../assets/ranks/", $n, $end)).as_slice()),*]
     };
 }
 
-/// 128 pixel PNGs.
+/// 128 pixel PNGs. Tarnished and Rough are brighter here than in the big set,
+/// to stand out on a dark shelf edge.
 const SMALL: [&[u8]; 10] = pictures!("-small.png": 1 2 3 4 5 6 7 8 9 10);
 /// 320 pixel PNGs.
 const BIG: [&[u8]; 10] = pictures!(".png": 1 2 3 4 5 6 7 8 9 10);
 
 /// Name of the app's own route for the pictures, served in the UI.
-pub const ROUTE: &str = "gtsword";
+pub const ROUTE: &str = "gtrank";
 
 fn index(score: i64) -> usize {
     score.clamp(1, 10) as usize - 1
@@ -36,9 +37,9 @@ pub fn name(score: i64) -> &'static str {
     NAMES[index(score)]
 }
 
-/// The big picture, a 320 pixel PNG.
-pub fn big(score: i64) -> &'static [u8] {
-    BIG[index(score)]
+/// The small picture, a 128 pixel PNG.
+pub fn small(score: i64) -> &'static [u8] {
+    SMALL[index(score)]
 }
 
 /// What an `<img src>` should point at.
@@ -68,10 +69,10 @@ mod tests {
                 let img = image::load_from_memory(picture(&src(score, is_big)).unwrap()).unwrap();
                 assert_eq!((img.width(), img.height()), (side, side));
             }
-            assert_eq!(picture(&src(score, true)), Some(big(score)));
+            assert_eq!(picture(&src(score, false)), Some(small(score)));
         }
-        assert_eq!(picture("/gtsword/small/0"), None);
-        assert_eq!(picture("/gtsword/big/11"), None);
-        assert_eq!(picture("/gtsword/../7"), None);
+        assert_eq!(picture("/gtrank/small/0"), None);
+        assert_eq!(picture("/gtrank/big/11"), None);
+        assert_eq!(picture("/gtrank/../7"), None);
     }
 }

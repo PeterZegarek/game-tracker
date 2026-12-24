@@ -202,7 +202,7 @@ pub fn SettingsView() -> Element {
                                     span { class: "soft", "Saved as 1 to 10 whichever you pick." }
                                 }
                                 div { class: "row", role: "group", "aria-label": "Show ratings as",
-                                    for (choice, name) in [(RatingDisplay::OutOfTen, "1 to 10"), (RatingDisplay::Stars, "Stars"), (RatingDisplay::Swords, "Swords")] {
+                                    for (choice, name) in [(RatingDisplay::OutOfTen, "1 to 10"), (RatingDisplay::Stars, "Stars"), (RatingDisplay::Ranks, "Ranks")] {
                                         button {
                                             key: "{name}",
                                             class: if config.rating_display == choice { "btn on" } else { "btn" },
@@ -212,12 +212,12 @@ pub fn SettingsView() -> Element {
                                         }
                                     }
                                 }
-                                if config.rating_display == RatingDisplay::Swords {
-                                    ol { class: "swords",
+                                if config.rating_display == RatingDisplay::Ranks {
+                                    ol { class: "ranks",
                                         for score in 1..=10 {
                                             li { key: "{score}",
-                                                super::Sword { score, big: false }
-                                                b { "{crate::swords::name(score)}" }
+                                                super::Rank { score, big: false }
+                                                b { "{crate::ranks::name(score)}" }
                                                 span { "{score}" }
                                             }
                                         }

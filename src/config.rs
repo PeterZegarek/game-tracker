@@ -18,8 +18,8 @@ pub enum RatingDisplay {
     OutOfTen,
     /// Show half the stored value as stars: 7 -> 3.5 stars.
     Stars,
-    /// Show a named sword for each score: 7 -> Katana.
-    Swords,
+    /// Show a named rank for each score: 7 -> Prized.
+    Ranks,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -35,9 +35,11 @@ pub struct Config {
     pub steam_id: String,
     pub steam_name: String,
     pub rating_display: RatingDisplay,
-    /// Swords are written here, not in `rating_display`: versions before 0.6
+    /// Ranks are written here, not in `rating_display`: versions before 0.6
     /// drop the whole file, keys and all, over a word they don't know.
-    swords: bool,
+    /// Swords had this place in 0.6 and 0.7, so whoever picked them gets ranks.
+    #[serde(rename = "swords")]
+    ranks: bool,
     /// Set once the first-launch platform question was answered or skipped.
     pub platforms_asked: bool,
     /// The Hours switch. Stored inverted so that a config written before the
@@ -66,16 +68,16 @@ impl Config {
 
     fn from_json(text: &str) -> Option<Self> {
         let mut config: Config = serde_json::from_str(text).ok()?;
-        if config.swords {
-            config.rating_display = RatingDisplay::Swords;
+        if config.ranks {
+            config.rating_display = RatingDisplay::Ranks;
         }
         Some(config)
     }
 
     fn to_json(&self) -> Result<String, String> {
         let mut config = self.clone();
-        config.swords = config.rating_display == RatingDisplay::Swords;
-        if config.swords {
+        config.ranks = config.rating_display == RatingDisplay::Ranks;
+        if config.ranks {
             config.rating_display = RatingDisplay::OutOfTen;
         }
         serde_json::to_string_pretty(&config).map_err(|e| e.to_string())
@@ -123,12 +125,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn older_versions_can_read_a_config_with_swords() {
-        let mut config = Config { rating_display: RatingDisplay::Swords, steam_id: "7".into(), ..Default::default() };
+    fn swords_turn_into_ranks() {
+        let config = Config::from_json(r#"{"steam_id": "7", "rating_display": "OutOfTen", "swords": true}"#).unwrap();
+        assert_eq!((config.rating_display, config.steam_id.as_str()), (RatingDisplay::Ranks, "7"));
+    }
+
+    #[test]
+    fn older_versions_can_read_a_config_with_ranks() {
+        let mut config = Config { rating_display: RatingDisplay::Ranks, steam_id: "7".into(), ..Default::default() };
         let text = config.to_json().unwrap();
-        assert!(text.contains(r#""rating_display": "OutOfTen""#) && !text.contains("Swords"));
+        assert!(text.contains(r#""rating_display": "OutOfTen""#) && !text.contains("Ranks"));
         let back = Config::from_json(&text).unwrap();
-        assert_eq!((back.rating_display, back.steam_id.as_str()), (RatingDisplay::Swords, "7"));
+        assert_eq!((back.rating_display, back.steam_id.as_str()), (RatingDisplay::Ranks, "7"));
         // And picking stars afterwards sticks.
         config = back;
         config.rating_display = RatingDisplay::Stars;

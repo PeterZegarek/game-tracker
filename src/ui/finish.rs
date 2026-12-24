@@ -165,11 +165,11 @@ pub fn FinishGame(id: i64) -> Element {
                     }
                     button { class: "btn", onclick: move |_| close(), "Not yet" }
                 }
-                div { class: if display == RatingDisplay::Swords { "fin-swords" } else { "fin-scores" }, role: "group", "aria-label": "Score",
+                div { class: if display == RatingDisplay::Ranks { "fin-ranks" } else { "fin-scores" }, role: "group", "aria-label": "Score",
                     for s in 1..=10 {
                         button {
                             class: if score() == Some(s) { "btn on" } else { "btn" },
-                            "aria-label": if display == RatingDisplay::Swords { format!("{}, {s} out of 10", format_rating(s, display)) } else { format_rating(s, display) },
+                            "aria-label": if display == RatingDisplay::Ranks { format!("{}, {s} out of 10", format_rating(s, display)) } else { format_rating(s, display) },
                             "aria-pressed": if score() == Some(s) { "true" } else { "false" },
                             onmounted: move |e| async move {
                                 if s == 1 {
@@ -183,8 +183,8 @@ pub fn FinishGame(id: i64) -> Element {
                             match display {
                                 RatingDisplay::OutOfTen => rsx! { "{s}" },
                                 RatingDisplay::Stars => rsx! { super::Rating { rating: s, display, star: 16 } },
-                                RatingDisplay::Swords => rsx! {
-                                    super::Sword { score: s, big: true }
+                                RatingDisplay::Ranks => rsx! {
+                                    super::Rank { score: s, big: true }
                                     b { "{format_rating(s, display)}" }
                                     span { "{s}" }
                                 },

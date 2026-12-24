@@ -341,8 +341,8 @@ pub fn App() -> Element {
         });
     });
 
-    dioxus::desktop::use_asset_handler(crate::swords::ROUTE, move |request, responder| {
-        let response = match crate::swords::picture(request.uri().path()) {
+    dioxus::desktop::use_asset_handler(crate::ranks::ROUTE, move |request, responder| {
+        let response = match crate::ranks::picture(request.uri().path()) {
             Some(bytes) => dioxus::desktop::wry::http::Response::builder()
                 .header("Content-Type", "image/png")
                 .header("Cache-Control", "max-age=31536000, immutable")
@@ -516,7 +516,7 @@ fn icon_gear() -> Element {
 // ---- Small display helpers shared by several views ----
 
 /// Plain-text rating for places that can only hold text (dropdowns,
-/// button captions): 7 -> "7", "3.5 stars" or "Katana".
+/// button captions): 7 -> "7", "3.5 stars" or "Prized".
 pub fn format_rating(rating: i64, display: RatingDisplay) -> String {
     match display {
         RatingDisplay::OutOfTen => format!("{rating}"),
@@ -524,22 +524,22 @@ pub fn format_rating(rating: i64, display: RatingDisplay) -> String {
             let stars = rating as f64 / 2.0;
             if stars == 1.0 { "1 star".to_string() } else { format!("{stars} stars") }
         }
-        RatingDisplay::Swords => crate::swords::name(rating).to_string(),
+        RatingDisplay::Ranks => crate::ranks::name(rating).to_string(),
     }
 }
 
 /// A rating as drawn on screen: the number, star shapes where a half point is
-/// a real half star, or a sword and its name. `star` is each star's size in pixels.
+/// a real half star, or a rank and its name. `star` is each star's size in pixels.
 #[component]
 pub fn Rating(rating: i64, display: RatingDisplay, star: Option<u32>) -> Element {
     if display == RatingDisplay::OutOfTen {
         return rsx! { "{rating}" };
     }
-    if display == RatingDisplay::Swords {
+    if display == RatingDisplay::Ranks {
         return rsx! {
-            span { class: "sword",
-                Sword { score: rating, big: false }
-                "{crate::swords::name(rating)}"
+            span { class: "rank",
+                Rank { score: rating, big: false }
+                "{crate::ranks::name(rating)}"
             }
         };
     }
@@ -559,10 +559,10 @@ pub fn Rating(rating: i64, display: RatingDisplay, star: Option<u32>) -> Element
     }
 }
 
-/// A score's sword. Its name is always written next to it.
+/// A score's rank. Its name is always written next to it.
 #[component]
-pub fn Sword(score: i64, big: bool) -> Element {
-    rsx! { img { src: crate::swords::src(score, big), alt: "", draggable: "false", decoding: "sync" } }
+pub fn Rank(score: i64, big: bool) -> Element {
+    rsx! { img { src: crate::ranks::src(score, big), alt: "", draggable: "false", decoding: "sync" } }
 }
 
 #[component]
@@ -604,7 +604,7 @@ mod tests {
         assert_eq!(format_rating(10, RatingDisplay::Stars), "5 stars");
         assert_eq!(format_rating(2, RatingDisplay::Stars), "1 star");
         assert_eq!(format_rating(7, RatingDisplay::OutOfTen), "7");
-        assert_eq!(format_rating(7, RatingDisplay::Swords), "Katana");
+        assert_eq!(format_rating(7, RatingDisplay::Ranks), "Prized");
     }
 
     #[test]
