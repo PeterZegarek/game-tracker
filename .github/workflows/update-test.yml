@@ -6,12 +6,37 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  secret:
+    # Does the real UPDATE_KEY belong to assets/update-key.pub? Signs a dummy that goes nowhere.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+
+      - name: Try the real key
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          mkdir d; echo dummy > d/GameTracker_0.0.0_x64-setup.exe
+          bash installer/sign.sh d 0.0.0
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ssh-keygen -q -t ed25519 -N "" -C test -f key
+      - uses: actions/upload-artifact@v4
+        with: { name: test-key, path: "key*", retention-days: 1 }
+  build:
+    needs: key
+    strategy:
+      matrix:
+        version: ["0.7.0", "0.7.1"]
     runs-on: windows-latest
-    timeout-minutes: 60
     env:
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
     steps:
       - name: Check out
         shell: pwsh
@@ -19,7 +44,6 @@ jobs:
           git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
 
       - uses: Swatinem/rust-cache@v2
-
       - name: Install the Dioxus CLI
         shell: pwsh
         run: |
@@ -28,24 +52,36 @@ jobs:
           Expand-Archive dx.zip -DestinationPath "$env:USERPROFILE\dx"
           Add-Content $env:GITHUB_PATH "$env:USERPROFILE\dx"
 
-      - name: Build both versions
+      - uses: actions/download-artifact@v4
+        with: { name: test-key, path: k }
+      - name: Build
         shell: pwsh
         run: |
-          ssh-keygen -q -t ed25519 -N '""' -C test -f key; if (!(Test-Path key.pub)) { exit 1 }
-          Copy-Item key.pub assets/update-key.pub -Force
+          Copy-Item k/key.pub assets/update-key.pub -Force
           (Get-Content src/update.rs -Raw).Replace('https://github.com/PeterZegarek/game-tracker/releases"','http://127.0.0.1:8098/releases"') | Set-Content src/update.rs
-          foreach ($v in '0.7.0','0.7.1') {
-            (Get-Content Cargo.toml -Raw).Replace('version = "0.7.0"',"version = `"$v`"") | Set-Content Cargo.toml
-            dx bundle --windows --package-types nsis --release; if ($LASTEXITCODE) { exit 1 }
-            $d = 'v' + $v.Replace('.',''); New-Item -ItemType Directory $d | Out-Null
-            Get-ChildItem target\dx -Recurse -Filter "*_$($v)_*-setup.exe" | Select -First 1 | Copy-Item -Destination $d
-          }
-          Get-ChildItem v070, v071
+          (Get-Content Cargo.toml -Raw).Replace('version = "0.7.0"','version = "${{ matrix.version }}"') | Set-Content Cargo.toml
+          dx bundle --windows --package-types nsis --release; if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory o | Out-Null
+          Get-ChildItem target\dx -Recurse -Filter "*_${{ matrix.version }}_*-setup.exe" | Select -First 1 | Copy-Item -Destination o
+      - uses: actions/upload-artifact@v4
+        with: { name: "v${{ matrix.version }}", path: "o/*.exe", if-no-files-found: error, retention-days: 2 }
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+
+      - uses: actions/download-artifact@v4
+        with: { path: dl }
       - name: Sign like the real workflow
         shell: bash
         run: |
-          tail -c 200 key | od -c | tail -2
-          UPDATE_KEY="$(cat key)" bash installer/sign.sh v071 0.7.1
+          mv dl/v0.7.0 v070; mv dl/v0.7.1 v071; cp dl/test-key/key.pub assets/update-key.pub
+          UPDATE_KEY="$(cat dl/test-key/key)" bash installer/sign.sh v071 0.7.1
           cat v071/update.json
       - name: Update for real
         shell: pwsh
