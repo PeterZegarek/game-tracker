@@ -3,6 +3,9 @@
 //! and `update.json.sig`, an `ssh-keygen -Y sign` signature of update.json.
 //! Nothing is offered or run unless that signature matches the public key
 //! built into the app, so a changed or swapped file is refused.
+//!
+//! A new version is first a pre-release on GitHub. Only copies with "Get test
+//! versions" on are offered those; everyone else gets the one marked latest.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -63,24 +66,51 @@ fn client() -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(15))
         // Between two pieces, not for the whole download.
         .read_timeout(Duration::from_secs(30))
+        // GitHub's API refuses requests without one.
+        .user_agent("GameTracker")
         .build()
         .map_err(|e| e.to_string())
 }
 
-/// The newest release if it's newer than this one. Any trouble, such as being
-/// offline, counts as "nothing new": the next launch asks again.
-pub async fn check() -> Option<Release> {
+/// The newest version in GitHub's list of releases, test versions included.
+fn newest(list: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Listed {
+        tag_name: String,
+        draft: bool,
+    }
+    let list: Vec<Listed> = serde_json::from_str(list).ok()?;
+    let versions = list.iter().filter(|r| !r.draft).filter_map(|r| r.tag_name.strip_prefix('v'));
+    versions.filter(|v| parts(v).is_some()).max_by_key(|v| parts(v)).map(str::to_string)
+}
+
+/// The newest release if it's newer than this one, counting test versions if
+/// `tests` is on. Any trouble, such as being offline, counts as "nothing new":
+/// the next launch asks again.
+pub async fn check(tests: bool) -> Option<Release> {
     if !cfg!(windows) || PUBLIC_KEY.trim().is_empty() {
         return None;
     }
     let client = client().ok()?;
-    let get = async |name: &str| {
-        let response = client.get(format!("{RELEASES}/latest/download/{name}")).timeout(Duration::from_secs(30)).send().await.ok()?;
+    let get = async |url: String| {
+        let response = client.get(url).timeout(Duration::from_secs(30)).send().await.ok()?;
         response.error_for_status().ok()?.text().await.ok()
     };
-    let manifest = get("update.json").await?;
-    let signature = get("update.json.sig").await?;
-    let release = read_signed(manifest.as_bytes(), &signature, PUBLIC_KEY).ok()?;
+    let read = async |folder: String| {
+        let manifest = get(format!("{folder}/update.json")).await?;
+        let signature = get(format!("{folder}/update.json.sig")).await?;
+        read_signed(manifest.as_bytes(), &signature, PUBLIC_KEY).ok()
+    };
+    if tests {
+        let list = get(format!("{}?per_page=20", RELEASES.replace("https://github.com/", "https://api.github.com/repos/"))).await;
+        if let Some(version) = list.and_then(|list| newest(&list)).filter(|v| newer(v, VERSION))
+            && let Some(release) = read(format!("{RELEASES}/download/v{version}")).await
+            && release.version == version
+        {
+            return Some(release);
+        }
+    }
+    let release = read(format!("{RELEASES}/latest/download")).await?;
     newer(&release.version, VERSION).then_some(release)
 }
 
@@ -166,6 +196,15 @@ mod tests {
         assert!(newer("0.7.1", "0.7.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.0"));
         assert!(!newer("0.7.0", "0.7.0") && !newer("0.6.9", "0.7.0"));
         assert!(!newer("0.8", "0.7.0") && !newer("0.8.0-beta", "0.7.0") && !newer("", "0.7.0"));
+    }
+
+    #[test]
+    fn test_versions_are_found_in_the_list() {
+        let list = r#"[{"tag_name":"v0.9.0","draft":true,"prerelease":false},{"tag_name":"v0.8.2","draft":false,"prerelease":false},
+            {"tag_name":"v0.8.10","draft":false,"prerelease":true},{"tag_name":"nightly","draft":false,"prerelease":true}]"#;
+        assert_eq!(newest(list).as_deref(), Some("0.8.10"));
+        assert_eq!(newest("[]"), None);
+        assert_eq!(newest(r#"{"message":"Not Found"}"#), None);
     }
 
     #[test]

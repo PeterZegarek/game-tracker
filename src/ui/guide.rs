@@ -397,6 +397,19 @@ fn LinkSteam() -> Element {
 
 const STEAM_KEY: &str = "https://steamcommunity.com/dev/apikey";
 
+/// What went wrong, moved into view: in a small window it would be under the
+/// bar along the bottom.
+#[component]
+fn Problem(problem: String) -> Element {
+    rsx! {
+        span {
+            class: "bad-text",
+            onmounted: |_| { document::eval("document.querySelector('.g .bad-text')?.scrollIntoView({ block: 'nearest' })"); },
+            "{problem}"
+        }
+    }
+}
+
 /// Never redrawn, like `Keys`.
 #[component]
 fn SteamKeys() -> Element {
@@ -447,7 +460,7 @@ fn SaveAndLink(steam_key: Signal<String>, profile: Signal<String>) -> Element {
             button { class: "btn pri", disabled: missing || busy(), onclick: link, if busy() { "Linking…" } else { "Save and link" } }
             span { role: "status",
                 if let Some(problem) = problem() {
-                    span { class: "bad-text", "{problem}" }
+                    Problem { problem }
                 }
             }
         }
@@ -873,7 +886,7 @@ fn Connect(id: Signal<String>, secret: Signal<String>) -> Element {
             button { class: "btn pri", disabled: missing || busy(), onclick: connect, if busy() { "Connecting…" } else { "Connect" } }
             span { role: "status",
                 match problem() {
-                    Some(problem) => rsx! { span { class: "bad-text", "{problem}" } },
+                    Some(problem) => rsx! { Problem { problem } },
                     None => rsx! { span { class: "soft", "Your keys stay on this computer." } },
                 }
             }
@@ -903,7 +916,7 @@ static ART: LazyLock<[String; 5]> = LazyLock::new(|| {
         picture(include_bytes!("../../assets/guide/art2.svg")),
         picture(include_bytes!("../../assets/guide/art3.svg")),
         picture(include_bytes!("../../assets/guide/art4.svg")),
-        picture(include_bytes!("../../assets/guide/art5.svg")),
+        picture(include_bytes!("../../assets/guide/art6.svg")),
     ]
 });
 

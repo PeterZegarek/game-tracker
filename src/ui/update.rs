@@ -1,5 +1,6 @@
 //! The Update button and the page shown while an update runs.
 
+use dioxus::dioxus_core::spawn_forever;
 use dioxus::prelude::*;
 
 use super::{AppState, Modal};
@@ -19,11 +20,27 @@ impl AppState {
                 }
             });
         }
-        let mut found = self.update;
         spawn(async move {
             let _ = tokio::task::spawn_blocking(update::clean_up).await;
-            found.set(update::check().await);
+            self.find_update().await;
         });
+    }
+
+    async fn find_update(mut self) {
+        let tests = self.config.peek().test_versions;
+        let found = update::check(tests).await;
+        // Unless the switch was pressed meanwhile, which looks again.
+        if self.config.peek().test_versions == tests {
+            self.update.set(found);
+        }
+    }
+
+    /// Flips "Get test versions" and looks again right away. A test version
+    /// that was on offer goes away when it's turned off.
+    pub fn toggle_test_versions(mut self) {
+        self.change_config(|c| c.test_versions = !c.test_versions);
+        self.update.set(None);
+        spawn_forever(async move { self.find_update().await });
     }
 }
 

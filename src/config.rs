@@ -55,6 +55,8 @@ pub struct Config {
     pub share_title: String,
     /// Turns off motion. Stored inverted, like the Hours switch.
     pub no_animations: bool,
+    /// Offers versions that are still being tried out (src/update.rs).
+    pub test_versions: bool,
 }
 
 impl Config {

@@ -276,6 +276,22 @@ pub fn SettingsView() -> Element {
                 }
                 section { class: "set",
                     div {
+                        h3 { "Updates" }
+                        p { class: "soft set-note", "You have {crate::update::VERSION}. The app looks for a newer version each time it opens." }
+                    }
+                    div {
+                        div { class: "opts",
+                            Switch {
+                                name: "Get test versions",
+                                about: "Offers new versions early, while they're still being tried out.",
+                                on: config.test_versions,
+                                onclick: move |_| state.toggle_test_versions(),
+                            }
+                        }
+                    }
+                }
+                section { class: "set",
+                    div {
                         h3 { "Game search (IGDB)" }
                         p { class: "soft set-note", "Finds games, covers and typical play times. The keys stay on this computer." }
                     }
@@ -329,7 +345,7 @@ pub async fn restore_backup(state: AppState) -> Option<std::path::PathBuf> {
     Some(safety)
 }
 
-/// One of the visual options. The whole row can be pressed.
+/// An on and off option. The whole row can be pressed.
 #[component]
 fn Switch(name: &'static str, about: &'static str, on: bool, onclick: EventHandler<MouseEvent>) -> Element {
     rsx! {

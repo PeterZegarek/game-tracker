@@ -38,7 +38,8 @@ opens, the app also asks GitHub whether there's a newer version.
 
 When there is one, an **Update** button shows up at the top. Press it and the app backs up
 your games, installs the new version and reopens. It never updates by itself. The app only
-accepts updates signed by the author's key.
+accepts updates signed by the author's key. New versions are tried out first, and
+**Get test versions** in Settings offers those too.
 
 ### Linking Steam (optional)
 
