@@ -5,7 +5,9 @@ mod add;
 mod cabinet;
 mod detail;
 mod finish;
+mod guide;
 mod home;
+mod import;
 mod lists;
 mod picker;
 mod settings;
@@ -104,9 +106,11 @@ pub enum Modal {
     Add,
     Finish(i64),
     Platforms,
+    /// The first launch guide.
+    Guide,
     Share,
-    /// The first look at what Steam would fill in.
-    SteamFill,
+    /// Picking games and hours to bring in from Steam.
+    SteamImport,
     /// Downloading and installing a newer version.
     Update,
 }
@@ -127,7 +131,7 @@ pub struct AppState {
     pub revision: Signal<u64>,
     pub toast: Signal<Option<Toast>>,
     pub steam: Signal<steam::SteamStatus>,
-    /// A Steam account being linked, until its first look is confirmed.
+    /// What was found on a Steam account, while its import is open.
     pub linking: Signal<Option<crate::steam::Link>>,
     /// A newer version of the app, once one is found.
     pub update: Signal<Option<crate::update::Release>>,
@@ -204,7 +208,7 @@ impl AppState {
     pub fn fill_colors(self) {
         let db = self.db();
         let cache = crate::covers::cache_dir(&self.config.peek().data_folder());
-        spawn(async move {
+        dioxus::dioxus_core::spawn_forever(async move {
             if crate::covers::fill_colors(db, cache).await > 0 {
                 self.refresh();
             }
@@ -212,15 +216,18 @@ impl AppState {
     }
 
     /// Asks IGDB once how many people its saved times come from, so games
-    /// added before that was kept lose the unreliable ones.
+    /// added before that was kept lose the unreliable ones. Games from an
+    /// import get their times this way too.
     pub fn fill_reports(self) {
         let creds = self.credentials();
         let db = self.db();
+        // Up to 500, which is what fits in one answer.
         let games = db.missing_counts().unwrap_or_default();
         if games.is_empty() || creds.client_id.is_empty() || creds.client_secret.is_empty() {
             return;
         }
-        spawn(async move {
+        dioxus::dioxus_core::spawn_forever(async move {
+            let more = games.len() == 500;
             let ids: Vec<i64> = games.iter().map(|(_, igdb_id)| *igdb_id).collect();
             // Offline or a bad key: tried again at the next launch.
             let Ok(found) = crate::igdb::times_to_beat(&creds, &ids).await else { return };
@@ -232,6 +239,9 @@ impl AppState {
             // window for about 14 seconds on a hard disk.
             if let Ok(Ok(())) = tokio::task::spawn_blocking(move || db.set_times_to_beat(&times)).await {
                 self.refresh();
+                if more {
+                    self.fill_reports();
+                }
             }
         });
     }
@@ -354,13 +364,13 @@ pub fn App() -> Element {
         }
     });
 
-    // Create the database (or upgrade its schema) once, and ask about
-    // platforms on first launch.
+    // Create the database (or upgrade its schema) once, and open the guide on
+    // first launch.
     use_hook(move || {
         let mut state = state;
         state.check(state.db().init());
-        if !state.config.read().platforms_asked {
-            state.modal.set(Some(Modal::Platforms));
+        if guide::is_wanted(state) {
+            state.modal.set(Some(Modal::Guide));
         }
         state.fill_colors();
         state.fill_reports();
@@ -404,8 +414,9 @@ pub fn App() -> Element {
                 Some(Modal::Add) => rsx! { add::AddGame {} },
                 Some(Modal::Finish(id)) => rsx! { finish::FinishGame { key: "{id}", id } },
                 Some(Modal::Platforms) => rsx! { picker::PlatformPicker {} },
+                Some(Modal::Guide) => rsx! { guide::FirstLaunch {} },
                 Some(Modal::Share) => rsx! { share::ShareImage {} },
-                Some(Modal::SteamFill) => rsx! { steam::SteamFill {} },
+                Some(Modal::SteamImport) => rsx! { import::SteamImport {} },
                 Some(Modal::Update) => rsx! { update::UpdatePage {} },
                 None => rsx! {},
             }

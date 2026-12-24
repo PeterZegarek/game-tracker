@@ -394,7 +394,7 @@ reach();";
 
 /// A game that isn't added yet, so it can be drawn as a box. The real color
 /// comes once it's added.
-fn stand_in(new: &NewGame) -> Game {
+pub(super) fn stand_in(new: &NewGame) -> Game {
     Game {
         id: -new.igdb_id.unwrap_or_default(),
         igdb_id: new.igdb_id,

@@ -191,7 +191,7 @@ pub struct Game {
 impl Game {
     /// Steam's total in hours, to a tenth. None if it was never played there.
     pub fn steam_hours(&self) -> Option<f64> {
-        self.steam_minutes.map(|m| (m as f64 / 6.0).round() / 10.0).filter(|h| *h > 0.0)
+        self.steam_minutes.and_then(crate::steam::hours)
     }
 }
 
@@ -208,6 +208,19 @@ pub struct NewGame {
     pub release_year: Option<i32>,
     pub owned_on: Vec<i64>,
     pub catalog_platforms: Vec<i64>,
+}
+
+/// A game to bring in from Steam.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SteamImport {
+    pub game: NewGame,
+    pub status: Status,
+    pub appid: i64,
+    pub minutes: i64,
+    /// Whether its hours follow Steam. Otherwise they stay blank.
+    pub hours: bool,
+    /// The wishlist entry that becomes this game.
+    pub wished: Option<i64>,
 }
 
 /// A platform the user picked in "What do you play on?".
@@ -635,43 +648,37 @@ impl Db {
 
     // ---- Steam ----
 
-    /// Stores what Steam says, all in one save. Blank games that were never
-    /// touched start following. Returns whether anything changed.
-    pub fn save_steam(&self, totals: &[Total]) -> DbResult<bool> {
+    /// Stores what Steam says, all in one save. With `start`, blank games that
+    /// were never touched start following. Returns whether anything changed.
+    pub fn save_steam(&self, totals: &[Total], start: bool) -> DbResult<bool> {
         let mut conn = self.connect()?;
         let tx = conn.transaction().map_err(err)?;
-        let mut changed = 0;
-        for t in totals {
-            changed += tx
-                .execute(
-                    "UPDATE games SET steam_appid = ?2, steam_minutes = ?3,
-                        hours_from = CASE WHEN hours_from = '' AND hours IS NULL AND ?3 >= 3 THEN 'steam' ELSE hours_from END
-                     WHERE id = ?1 AND (steam_appid IS NOT ?2 OR steam_minutes IS NOT ?3
-                        OR (hours_from = '' AND hours IS NULL AND ?3 >= 3))",
-                    params![t.id, t.appid, t.minutes],
-                )
-                .map_err(err)?;
-        }
-        if changed > 0 {
-            tx.execute(FOLLOW_STEAM, []).map_err(err)?;
-        }
+        let changed = store_totals(&tx, totals, start)?;
         tx.commit().map_err(err)?;
-        Ok(changed > 0)
+        Ok(changed)
     }
 
-    /// The first fill after linking: the games in `fill` follow Steam, and
-    /// the ones in `leave` stay as they are.
-    pub fn link_steam(&self, totals: &[Total], fill: &[i64], leave: &[i64]) -> DbResult<()> {
+    /// The end of the Steam import, all in one save: adds `games`, lets the
+    /// ones in `fill` follow Steam and leaves the hours of the ones in `leave`.
+    pub fn import_steam(&self, games: &[SteamImport], totals: &[Total], fill: &[i64], leave: &[i64]) -> DbResult<()> {
         let mut conn = self.connect()?;
         let tx = conn.transaction().map_err(err)?;
+        // These two lists have places. The others show the newest first, so
+        // those go in backwards to stand in the order they were shown in.
+        let (placed, others): (Vec<_>, Vec<_>) = games.iter().partition(|g| matches!(g.status, Status::Backlog | Status::Playing));
+        for (game, has_place) in placed.into_iter().map(|g| (g, true)).chain(others.into_iter().rev().map(|g| (g, false))) {
+            let place = if has_place { Some(next_position(&tx, SortColumn::Backlog, None)?) } else { None };
+            add_from_steam(&tx, game, place)?;
+        }
         for (ids, from) in [(fill, HoursFrom::Steam), (leave, HoursFrom::Typed)] {
             for id in ids {
                 tx.execute("UPDATE games SET hours_from = ?2 WHERE id = ?1", params![id, from.as_str()]).map_err(err)?;
             }
         }
-        tx.commit().map_err(err)?;
-        self.save_steam(totals)?;
-        Ok(())
+        store_totals(&tx, totals, true)?;
+        // Also when no total changed, for the games that were just added.
+        tx.execute(FOLLOW_STEAM, []).map_err(err)?;
+        tx.commit().map_err(err)
     }
 
     /// Makes a game follow Steam, in place of a typed number.
@@ -944,6 +951,71 @@ impl Db {
     }
 }
 
+/// Keeps what Steam says about games in the app, and says whether any of it is
+/// new. `start` lets blank ones that were never touched follow Steam.
+fn store_totals(conn: &Connection, totals: &[Total], start: bool) -> DbResult<bool> {
+    let mut changed = 0;
+    for t in totals {
+        changed += conn
+            .execute(
+                "UPDATE games SET steam_appid = ?2, steam_minutes = ?3,
+                    hours_from = CASE WHEN ?4 AND hours_from = '' AND hours IS NULL AND ?3 >= 3 THEN 'steam' ELSE hours_from END
+                 WHERE id = ?1 AND (steam_appid IS NOT ?2 OR steam_minutes IS NOT ?3
+                    OR (?4 AND hours_from = '' AND hours IS NULL AND ?3 >= 3))",
+                params![t.id, t.appid, t.minutes, start],
+            )
+            .map_err(err)?;
+    }
+    if changed > 0 {
+        conn.execute(FOLLOW_STEAM, []).map_err(err)?;
+    }
+    Ok(changed > 0)
+}
+
+/// Its hours are filled in by the FOLLOW_STEAM that ends the import. Steam
+/// doesn't say when a game was played, so it gets no dates.
+fn add_from_steam(conn: &Connection, import: &SteamImport, place: Option<i64>) -> DbResult<()> {
+    let game = &import.game;
+    let from = match (import.hours, import.minutes >= 3) {
+        (false, _) => HoursFrom::Typed,
+        (true, true) => HoursFrom::Steam,
+        (true, false) => HoursFrom::Nowhere,
+    };
+    if let Some(id) = import.wished {
+        let mut on: Vec<i64> =
+            conn.query_row("SELECT owned_on FROM games WHERE id = ?1", [id], |r| Ok(parse_ids(&r.get::<_, String>(0)?))).map_err(err)?;
+        on.extend(game.owned_on.iter().filter(|p| !on.contains(p)).copied().collect::<Vec<_>>());
+        conn.execute(
+            "UPDATE games SET status = ?2, owned_on = ?3, backlog_pos = ?4, steam_appid = ?5, steam_minutes = ?6,
+                hours_from = CASE WHEN hours IS NULL THEN ?7 ELSE hours_from END, updated_at = datetime('now')
+             WHERE id = ?1",
+            params![id, import.status.as_str(), join_ids(&on), place, import.appid, import.minutes, from.as_str()],
+        )
+        .map_err(err)?;
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO games (igdb_id, title, cover_url, release_year, owned_on, catalog_platforms,
+                            status, backlog_pos, hours_from, steam_appid, steam_minutes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            game.igdb_id,
+            game.title.trim(),
+            game.cover_url,
+            game.release_year,
+            join_ids(&game.owned_on),
+            join_ids(&game.catalog_platforms),
+            import.status.as_str(),
+            place,
+            from.as_str(),
+            import.appid,
+            import.minutes,
+        ],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 /// One past the largest position, so the item lands at the bottom.
 /// For ranks, only games with the same score count.
 fn next_position(conn: &Connection, column: SortColumn, score: Option<i64>) -> DbResult<i64> {
@@ -1089,7 +1161,7 @@ mod tests {
         db.update(&game).unwrap();
         let total = |id, minutes| Total { id, appid: id * 10, minutes };
         let totals = [total(blank, 61), total(typed, 3000), total(skipped, 90), total(unplayed, 0)];
-        db.link_steam(&totals, &[blank], &[skipped]).unwrap();
+        db.import_steam(&[], &totals, &[blank], &[skipped]).unwrap();
         let hours = |id| { let g = db.get(id).unwrap().unwrap(); (g.hours, g.hours_from) };
         assert_eq!(hours(blank), (Some(1.0), HoursFrom::Steam));
         assert_eq!(hours(typed), (Some(12.5), HoursFrom::Typed));
@@ -1099,8 +1171,8 @@ mod tests {
         // A page opened before the next check is saved after it.
         let stale = db.get(blank).unwrap().unwrap();
         let stale_unplayed = db.get(unplayed).unwrap().unwrap();
-        assert!(db.save_steam(&[total(blank, 120), total(typed, 3060), total(skipped, 95), total(unplayed, 30)]).unwrap());
-        assert!(!db.save_steam(&[total(blank, 120), total(unplayed, 30)]).unwrap());
+        assert!(db.save_steam(&[total(blank, 120), total(typed, 3060), total(skipped, 95), total(unplayed, 30)], true).unwrap());
+        assert!(!db.save_steam(&[total(blank, 120), total(unplayed, 30)], true).unwrap());
         db.update(&Game { status: Status::Finished, ..stale }).unwrap();
         db.update(&stale_unplayed).unwrap();
         assert_eq!(hours(blank), (Some(2.0), HoursFrom::Steam));
@@ -1112,7 +1184,7 @@ mod tests {
         let mut game = db.get(blank).unwrap().unwrap();
         (game.hours, game.hours_from) = (Some(40.0), HoursFrom::Typed);
         db.update(&game).unwrap();
-        db.save_steam(&[total(blank, 600)]).unwrap();
+        db.save_steam(&[total(blank, 600)], true).unwrap();
         assert_eq!(hours(blank), (Some(40.0), HoursFrom::Typed));
         db.follow_steam(blank).unwrap();
         assert_eq!(hours(blank), (Some(10.0), HoursFrom::Steam));
@@ -1132,6 +1204,60 @@ mod tests {
         assert_eq!(hours(blank), (Some(10.0), HoursFrom::Typed));
         assert_eq!(db.get(skipped).unwrap().unwrap().steam_appid, Some(8));
         assert_eq!(db.get(blank).unwrap().unwrap().steam_minutes, None);
+    }
+
+    #[test]
+    fn games_come_in_from_steam() {
+        let db = temp_db();
+        let old = add(&db, "Old", Status::Backlog);
+        let wished = add(&db, "Wished", Status::Wishlist);
+        let blank = add(&db, "Blank", Status::Playing);
+        let import = |title: &str, status, minutes, hours, wished| SteamImport {
+            game: NewGame { title: title.into(), owned_on: vec![6], ..Default::default() },
+            status,
+            appid: 10,
+            minutes,
+            hours,
+            wished,
+        };
+        let games = [
+            import("Most played", Status::Finished, 600, true, None),
+            import("Switched off", Status::Finished, 300, false, None),
+            import("Wished", Status::Finished, 90, true, Some(wished)),
+            import("First up", Status::Backlog, 0, true, None),
+            import("Second up", Status::Backlog, 0, true, None),
+        ];
+        db.import_steam(&games, &[Total { id: blank, appid: 9, minutes: 120 }], &[blank], &[]).unwrap();
+        let titles = |list: Vec<Game>| list.into_iter().map(|g| g.title).collect::<Vec<_>>();
+        assert_eq!(titles(db.by_status(Status::Backlog).unwrap()), ["Old", "First up", "Second up"]);
+        assert_eq!(titles(db.unrated_finished().unwrap())[..2], ["Most played", "Switched off"]);
+        let all = db.all().unwrap();
+        assert_eq!(all.len(), 7);
+        let hours = |title: &str| { let g = all.iter().find(|g| g.title == title).unwrap(); (g.hours, g.hours_from) };
+        assert_eq!(hours("Most played"), (Some(10.0), HoursFrom::Steam));
+        assert_eq!(hours("Switched off"), (None, HoursFrom::Typed));
+        assert_eq!(hours("First up"), (None, HoursFrom::Nowhere));
+        assert_eq!(hours("Blank"), (Some(2.0), HoursFrom::Steam));
+        let moved = db.get(wished).unwrap().unwrap();
+        assert_eq!((moved.status, moved.owned_on, moved.hours, moved.steam_appid), (Status::Finished, vec![6], Some(1.5), Some(10)));
+        assert_eq!(db.get(old).unwrap().unwrap().steam_appid, None);
+
+        // Into an app that had nothing yet.
+        let empty = temp_db();
+        empty.import_steam(&games[..1], &[], &[], &[]).unwrap();
+        assert_eq!(empty.all().unwrap()[0].hours, Some(10.0));
+
+        // One bad game and nothing is saved.
+        let twice = SteamImport { game: NewGame { igdb_id: Some(5), title: "Twice".into(), ..Default::default() }, ..games[0].clone() };
+        assert!(db.import_steam(&[twice.clone(), twice], &[], &[], &[]).is_err());
+        assert_eq!(db.all().unwrap().len(), 7);
+
+        // Not filling in yet: totals are kept, hours stay blank.
+        let later = add(&db, "Later", Status::Playing);
+        db.save_steam(&[Total { id: later, appid: 11, minutes: 60 }], false).unwrap();
+        assert_eq!(db.get(later).unwrap().unwrap().hours, None);
+        db.save_steam(&[Total { id: later, appid: 11, minutes: 60 }], true).unwrap();
+        assert_eq!(db.get(later).unwrap().unwrap().hours, Some(1.0));
     }
 
     #[test]

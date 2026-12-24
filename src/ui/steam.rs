@@ -1,13 +1,12 @@
-//! The optional Steam link: its section in Settings, the first look at what
-//! gets filled in, and the lines that say where a game's hours came from.
+//! The optional Steam link: its section in Settings, and the lines that say
+//! where a game's hours came from. The import itself is in `import`.
 
 use dioxus::prelude::*;
 
 use super::cabinet::{count_text, hours_text};
-use super::{AppState, Modal, View};
-use crate::covers;
-use crate::db::{Game, HoursFrom, Status};
-use crate::steam::{self, Link, SteamGame};
+use super::{AppState, Modal};
+use crate::db::{Game, HoursFrom};
+use crate::steam::{self, SteamGame};
 
 /// What the last check found, for this launch only.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -39,7 +38,7 @@ impl AppState {
             return;
         }
         self.steam.write().checking = true;
-        let (creds, db) = (self.credentials(), self.db());
+        let (creds, db, later) = (self.credentials(), self.db(), config.steam_hours_later);
         // Not tied to the page that asked, which may close first.
         dioxus::dioxus_core::spawn_forever(async move {
             let found = steam::check(&config.steam_key, &config.steam_id, &creds, &db).await;
@@ -50,7 +49,7 @@ impl AppState {
             };
             let result = match found {
                 Ok(_) if !same => Ok(None),
-                Ok((games, totals)) => match tokio::task::spawn_blocking(move || db.save_steam(&totals)).await {
+                Ok((games, totals)) => match tokio::task::spawn_blocking(move || db.save_steam(&totals, !later)).await {
                     Ok(saved) => saved.map(|changed| Some((games, changed))),
                     Err(e) => Err(e.to_string()),
                 },
@@ -78,11 +77,11 @@ impl AppState {
     }
 }
 
-fn time_now() -> String {
+pub fn time_now() -> String {
     chrono::Local::now().format("%-I:%M %p").to_string()
 }
 
-/// "Steam hours", the last section in Settings.
+/// "Steam games and hours", the last section in Settings.
 #[component]
 pub fn SteamSection() -> Element {
     let mut state = use_context::<AppState>();
@@ -101,10 +100,17 @@ pub fn SteamSection() -> Element {
         linking.set(true);
         problem.set(None);
         spawn(async move {
-            match steam::link(key(), profile(), state.credentials(), state.db()).await {
+            let (creds, db) = (state.credentials(), state.db());
+            let config = state.config.peek().clone();
+            let found = if config.has_steam() {
+                steam::look_again(config.steam_key, config.steam_id, config.steam_name, creds, db).await
+            } else {
+                steam::link(key(), profile(), creds, db).await
+            };
+            match found {
                 Ok(found) => {
                     state.linking.set(Some(found));
-                    state.modal.set(Some(Modal::SteamFill));
+                    state.modal.set(Some(Modal::SteamImport));
                 }
                 Err(e) => problem.set(Some(e)),
             }
@@ -119,8 +125,10 @@ pub fn SteamSection() -> Element {
             c.steam_key.clear();
             c.steam_id.clear();
             c.steam_name.clear();
+            c.steam_hours_later = false;
         });
         state.steam.set(SteamStatus::default());
+        problem.set(None);
         key.set(String::new());
         profile.set(String::new());
         state.refresh();
@@ -131,7 +139,7 @@ pub fn SteamSection() -> Element {
     let body = if config.has_steam() {
         let all = state.check(state.db().all()).unwrap_or_default();
         let follow = all.iter().filter(|g| g.hours_from == HoursFrom::Steam).count();
-        let typed = all.iter().filter(|g| steam::can_follow(g) && g.hours_from == HoursFrom::Typed && g.steam_hours().is_some()).count();
+        let typed = all.iter().filter(|g| steam::can_follow(g) && g.hours_from == HoursFrom::Typed && g.hours.is_some() && g.steam_hours().is_some()).count();
         let mut line = format!("{} {} Steam", count_text(follow), if follow == 1 { "follows" } else { "follow" });
         if typed > 0 {
             line = format!("{line}, {typed} {} as you typed {}", if typed == 1 { "stays" } else { "stay" }, if typed == 1 { "it" } else { "them" });
@@ -149,13 +157,23 @@ pub fn SteamSection() -> Element {
                 span { class: "soft", role: "status", "{line}" }
             }
             div { class: "row",
+                button { class: "btn", disabled: linking(), onclick: link, if linking() { "Looking…" } else { "Import games and hours" } }
                 button { class: "btn", disabled: status.checking, onclick: move |_| state.check_steam(true), "Check now" }
                 button { class: "btn", onclick: unlink, "Unlink" }
             }
             if let Some(problem) = &status.problem {
                 p { class: "steam-line bad-text", role: "status", "The last check didn't work, so your hours stayed the same. {problem}" }
             }
-            p { class: "soft steam-line", "Unlinking keeps the hours you have." }
+            if let Some(problem) = problem() {
+                p { class: "steam-line bad-text", role: "status", "{problem}" }
+            }
+            p { class: "soft steam-line",
+                if config.steam_hours_later {
+                    "No hours are filled in until you pick them. Import games and hours shows what Steam has."
+                } else {
+                    "Importing shows your Steam games again. Games already here and hours you typed stay as they are, and unlinking keeps them too."
+                }
+            }
         }
     } else {
         rsx! {
@@ -187,169 +205,11 @@ pub fn SteamSection() -> Element {
     rsx! {
         section { class: "set",
             div {
-                h3 { "Steam hours" }
-                p { class: "soft set-note", "Optional. Keeps the hours of your PC games up to date. The key stays on this computer, and your profile can stay private." }
+                h3 { "Steam games and hours" }
+                p { class: "soft set-note", "Optional. Brings in PC games you pick and keeps their hours up to date. The key stays on this computer, and your profile can stay private." }
             }
             div { {body} }
         }
-    }
-}
-
-/// The one time look at what Steam has, before anything is saved.
-#[component]
-pub fn SteamFill() -> Element {
-    let mut state = use_context::<AppState>();
-    let mut skipped = use_signal(Vec::<i64>::new);
-    let Some(link) = (state.linking)() else {
-        return rsx! {};
-    };
-    let all = state.check(state.db().all()).unwrap_or_default();
-    let mut blanks: Vec<(Game, f64)> = Vec::new();
-    let mut typed: Vec<(Game, f64)> = Vec::new();
-    let mut unsure: Vec<Game> = Vec::new();
-    for game in all.into_iter().filter(steam::can_follow) {
-        match link.totals.iter().find(|t| t.id == game.id) {
-            Some(total) => {
-                let game = Game { steam_minutes: Some(total.minutes), ..game };
-                // Matched but never played on Steam: nothing to show yet.
-                let Some(hours) = game.steam_hours() else { continue };
-                if steam::is_blank(&game) { blanks.push((game, hours)) } else { typed.push((game, hours)) }
-            }
-            None if game.status != Status::Backlog => unsure.push(game),
-            None => {}
-        }
-    }
-    // The ones being played first, then the most played.
-    blanks.sort_by(|a, b| (b.0.status == Status::Playing).cmp(&(a.0.status == Status::Playing)).then(b.1.total_cmp(&a.1)));
-
-    let mut close = move || {
-        state.linking.set(None);
-        state.modal.set(None);
-    };
-    let fill: Vec<i64> = blanks.iter().map(|(g, _)| g.id).filter(|id| !skipped.read().contains(id)).collect();
-    let n = fill.len();
-    let save = {
-        let link: Link = link.clone();
-        move |_| {
-            if state.check(state.db().link_steam(&link.totals, &fill, &skipped.peek())).is_none() {
-                return;
-            }
-            state.change_config(|c| {
-                c.steam_key = link.key.clone();
-                c.steam_id = link.steam_id.clone();
-                c.steam_name = link.name.clone();
-            });
-            state.steam.set(SteamStatus { games: link.games.clone(), checked_at: Some(time_now()), ..Default::default() });
-            close();
-            state.refresh();
-            if n > 0 {
-                state.view.set(View::Rankings);
-                state.notify(format!("Filled in hours for {}", count_text(n)));
-            } else {
-                state.notify("Steam is linked");
-            }
-        }
-    };
-    let title = match blanks.len() {
-        0 => "Steam is ready".to_string(),
-        1 => "Steam knows 1 of your blanks".to_string(),
-        n => format!("Steam knows {n} of your blanks"),
-    };
-    let about = if blanks.is_empty() {
-        "None of your PC games are missing hours that Steam has. New ones keep up with Steam as you play."
-    } else {
-        "These games have no hours yet. Steam counts all the time a game was open, so switch off any that look wrong. The rest keep up with Steam as you play."
-    };
-
-    rsx! {
-        div {
-            class: "ov",
-            tabindex: "-1",
-            role: "dialog",
-            "aria-modal": "true",
-            "aria-label": "What Steam has",
-            onmounted: |e| async move { let _ = e.set_focus(true).await; },
-            style: "background: radial-gradient(60% 70% at 32% 50%, #2b50c759, transparent), #0f0e11",
-            onkeydown: move |e: KeyboardEvent| {
-                if e.key() == Key::Escape {
-                    close();
-                }
-            },
-            div { class: "sheet fill-sheet",
-                h2 { "{title}" }
-                p { class: "soft", "{about}" }
-                if !blanks.is_empty() {
-                    h3 { "Fill these in" }
-                    ul { class: "fill-list",
-                        for (game, hours) in blanks {
-                            {
-                                let id = game.id;
-                                let on = !skipped.read().contains(&id);
-                                rsx! {
-                                    li { key: "{id}",
-                                        button {
-                                            class: "fill-row",
-                                            role: "switch",
-                                            "aria-checked": if on { "true" } else { "false" },
-                                            onclick: move |_| {
-                                                let mut list = skipped.write();
-                                                if let Some(i) = list.iter().position(|x| *x == id) { list.remove(i); } else { list.push(id); }
-                                            },
-                                            {art(&game)}
-                                            span { "{game.title}"
-                                                if game.status == Status::Playing {
-                                                    small { class: "soft", "Playing now" }
-                                                }
-                                            }
-                                            strong { "{hours_text(hours)}" }
-                                            span { class: if on { "track on" } else { "track" }, "aria-hidden": "true", span { class: "knob" } }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if !typed.is_empty() {
-                    h3 { "You typed these, so they stay" }
-                    ul { class: "fill-list",
-                        for (game, hours) in typed {
-                            li { key: "{game.id}", class: "fill-row",
-                                {art(&game)}
-                                span { "{game.title}" small { class: "soft", "Steam says {hours_words(hours)}" } }
-                                strong { "{hours_text(game.hours.unwrap_or_default())}" }
-                            }
-                        }
-                    }
-                }
-                if !unsure.is_empty() {
-                    h3 { "No sure match" }
-                    ul { class: "fill-list",
-                        for game in unsure {
-                            li { key: "{game.id}", class: "fill-row",
-                                {art(&game)}
-                                span { "{game.title}" small { class: "soft", "Left alone. You can pick its Steam game under Edit." } }
-                            }
-                        }
-                    }
-                }
-                div { class: "row fill-end",
-                    button {
-                        class: "btn pri lg",
-                        onclick: save,
-                        if n > 0 { "Fill in {count_text(n)}" } else { "Link without filling in" }
-                    }
-                    button { class: "btn plain lg", onclick: move |_| close(), "Not now" }
-                }
-            }
-        }
-    }
-}
-
-fn art(game: &Game) -> Element {
-    match &game.cover_url {
-        Some(url) => rsx! { img { src: covers::screen_src(url), alt: "" } },
-        None => rsx! { span { class: "fill-art", style: "background: {super::cabinet::color_of(game)}" } },
     }
 }
 

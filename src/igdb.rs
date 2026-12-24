@@ -47,6 +47,10 @@ struct CachedToken {
 /// Twitch tokens last about 60 days, so one token is reused across calls.
 static TOKEN: Mutex<Option<CachedToken>> = Mutex::new(None);
 
+/// How the errors start that the first launch guide words differently.
+pub const NO_TWITCH: &str = "Could not reach Twitch";
+pub const REJECTED: &str = "Twitch rejected the IGDB credentials";
+
 /// One client for every request, so searches reuse the open connection
 /// instead of making a new secure one each time.
 fn http() -> &'static reqwest::Client {
@@ -83,10 +87,10 @@ async fn access_token(creds: &Credentials) -> Result<String, String> {
         .send()
         .await
         // without_url: the token URL carries the client secret, which must not end up on screen.
-        .map_err(|e| format!("Could not reach Twitch: {}", e.without_url()))?;
+        .map_err(|e| format!("{NO_TWITCH}: {}", e.without_url()))?;
     if !response.status().is_success() {
         return Err(format!(
-            "Twitch rejected the IGDB credentials ({}). Check the client id and secret in Settings.",
+            "{REJECTED} ({}). Check the client id and secret in Settings.",
             response.status()
         ));
     }
@@ -131,39 +135,32 @@ async fn post<T: for<'de> Deserialize<'de>>(
         .map_err(|e| format!("Unexpected IGDB response: {}", e.without_url()))
 }
 
-pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>, String> {
-    #[derive(Deserialize)]
-    struct Cover {
-        image_id: String,
-    }
-    #[derive(Deserialize)]
-    struct Platform {
-        id: i64,
-        abbreviation: Option<String>,
-        name: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct RawGame {
-        id: i64,
-        name: String,
-        first_release_date: Option<i64>,
-        cover: Option<Cover>,
-        #[serde(default)]
-        platforms: Vec<Platform>,
-    }
+/// A game the way IGDB sends it.
+#[derive(Deserialize)]
+struct RawGame {
+    id: i64,
+    name: String,
+    first_release_date: Option<i64>,
+    cover: Option<Cover>,
+    #[serde(default)]
+    platforms: Vec<Platform>,
+}
 
-    // Quotes and backslashes would break out of the search string.
-    let cleaned: String = text.chars().filter(|c| *c != '"' && *c != '\\').collect();
-    let query = format!(
-        "search \"{}\"; fields name, first_release_date, cover.image_id, \
-         platforms.abbreviation, platforms.name; limit 25;",
-        cleaned.trim()
-    );
-    let games: Vec<RawGame> = post(creds, "games", query).await?;
+#[derive(Deserialize)]
+struct Cover {
+    image_id: String,
+}
 
-    Ok(games
-        .into_iter()
-        .map(|g| SearchResult {
+#[derive(Deserialize)]
+struct Platform {
+    id: i64,
+    abbreviation: Option<String>,
+    name: Option<String>,
+}
+
+impl From<RawGame> for SearchResult {
+    fn from(g: RawGame) -> Self {
+        SearchResult {
             igdb_id: g.id,
             title: g.name,
             release_year: g
@@ -176,8 +173,21 @@ pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>
                 .into_iter()
                 .map(|p| (p.id, p.abbreviation.or(p.name).unwrap_or_default()))
                 .collect(),
-        })
-        .collect())
+        }
+    }
+}
+
+pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>, String> {
+    // Quotes and backslashes would break out of the search string.
+    let cleaned: String = text.chars().filter(|c| *c != '"' && *c != '\\').collect();
+    let query = format!(
+        "search \"{}\"; fields name, first_release_date, cover.image_id, \
+         platforms.abbreviation, platforms.name; limit 25;",
+        cleaned.trim()
+    );
+    let games: Vec<RawGame> = post(creds, "games", query).await?;
+
+    Ok(games.into_iter().map(SearchResult::from).collect())
 }
 
 pub async fn time_to_beat(creds: &Credentials, igdb_id: i64) -> Result<Option<TimeToBeat>, String> {
@@ -199,6 +209,42 @@ pub async fn times_to_beat(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<
     Ok(rows.into_iter().map(|r| (r.game_id, r.times)).collect())
 }
 
+/// Steam in IGDB's list of stores.
+const STEAM: i64 = 1;
+
+/// The games IGDB lists for these Steam app ids: (Steam app id, game). Ids it
+/// doesn't know are left out, and one id can have several games.
+pub async fn games_on_steam(creds: &Credentials, appids: &[i64]) -> Result<Vec<(i64, SearchResult)>, String> {
+    let mut found = Vec::new();
+    // One answer holds 500 at most, and an id can have more than one.
+    for ids in appids.chunks(200) {
+        let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
+        let query = format!(
+            "fields uid, game.name, game.first_release_date, game.cover.image_id, \
+             game.platforms.abbreviation, game.platforms.name; \
+             where uid = ({}) & external_game_source = {STEAM}; limit 500;",
+            ids.join(",")
+        );
+        found.extend(post::<Vec<StoreGame>>(creds, "external_games", query).await?.into_iter().filter_map(StoreGame::read));
+    }
+    Ok(found)
+}
+
+#[derive(Deserialize)]
+struct StoreGame {
+    uid: String,
+    /// Only a number when IGDB has nothing more on it.
+    #[serde(default)]
+    game: serde_json::Value,
+}
+
+impl StoreGame {
+    fn read(self) -> Option<(i64, SearchResult)> {
+        let game: RawGame = serde_json::from_value(self.game).ok()?;
+        Some((self.uid.parse().ok()?, game.into()))
+    }
+}
+
 /// The Steam app ids IGDB lists for these games: (IGDB id, Steam app id).
 pub async fn steam_ids(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<(i64, i64)>, String> {
     #[derive(Deserialize)]
@@ -206,8 +252,6 @@ pub async fn steam_ids(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<(i64
         game: i64,
         uid: String,
     }
-    /// Steam in IGDB's list of stores.
-    const STEAM: i64 = 1;
     let mut found = Vec::new();
     // A game can have several, and one answer holds 500 at most.
     for ids in igdb_ids.chunks(100) {
@@ -234,4 +278,24 @@ pub async fn all_platforms(creds: &Credentials) -> Result<Vec<(i64, String, Stri
 /// IGDB serves covers from a CDN; t_cover_big is 264x374.
 pub fn cover_url(image_id: &str) -> String {
     format!("https://images.igdb.com/igdb/image/upload/t_cover_big/{image_id}.jpg")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_games_can_be_read() {
+        let rows: Vec<StoreGame> = serde_json::from_str(
+            r#"[{"id":1,"uid":"620","game":{"id":72,"name":"Portal 2","first_release_date":1303171200,"cover":{"id":5,"image_id":"co1rs4"},"platforms":[{"id":6,"abbreviation":"PC","name":"PC (Microsoft Windows)"}]}},
+                {"id":2,"uid":"7","game":99},{"id":3,"uid":"8"},{"id":4,"uid":"old/9","game":{"id":3,"name":"X"}}]"#,
+        )
+        .unwrap();
+        let found: Vec<_> = rows.into_iter().filter_map(StoreGame::read).collect();
+        assert_eq!(found.len(), 1);
+        let (appid, game) = &found[0];
+        assert_eq!((*appid, game.igdb_id, game.title.as_str(), game.release_year), (620, 72, "Portal 2", Some(2011)));
+        assert!(game.cover_url.as_ref().unwrap().ends_with("/co1rs4.jpg"));
+        assert_eq!(game.platforms, [(6, "PC".to_string())]);
+    }
 }

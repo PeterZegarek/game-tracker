@@ -34,13 +34,17 @@ pub struct Config {
     pub steam_key: String,
     pub steam_id: String,
     pub steam_name: String,
+    /// Linked, but the hours to fill in were never confirmed. Until then a
+    /// check doesn't fill in any.
+    pub steam_hours_later: bool,
     pub rating_display: RatingDisplay,
     /// Ranks are written here, not in `rating_display`: versions before 0.6
     /// drop the whole file, keys and all, over a word they don't know.
     /// Swords had this place in 0.6 and 0.7, so whoever picked them gets ranks.
     #[serde(rename = "swords")]
     ranks: bool,
-    /// Set once the first-launch platform question was answered or skipped.
+    /// Set once the first-launch guide was finished or skipped. Before 0.8 it
+    /// only asked about platforms.
     pub platforms_asked: bool,
     /// The Hours switch. Stored inverted so that a config written before the
     /// switch existed loads with hours shown.

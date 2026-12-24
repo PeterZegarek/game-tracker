@@ -6,7 +6,8 @@ shown as boxes on lit shelves. **Windows only.** You're welcome to download and 
 ## Searching for games needs your own free Twitch keys
 
 Game search, covers and typical play times come from IGDB, which uses Twitch accounts.
-Without keys you can still add games by hand.
+Without keys you can still add games by hand. The app walks you through this the first
+time it opens, and again under **How to get keys** in Settings.
 
 1. Sign in at <https://dev.twitch.tv/console/apps> with a Twitch account (it's free).
    Twitch only lets you register an app once two-factor sign-in is turned on for your
@@ -41,10 +42,11 @@ accepts updates signed by the author's key.
 
 ### Linking Steam (optional)
 
-**Settings › Steam hours** keeps the hours of your PC games up to date. It needs your own
-Steam Web API key and your profile link. The key, your Steam id and your profile name are
-kept in the settings file on your PC. Each time the app opens it asks Steam for your games and playtime, and saves
-the totals with your games. Nothing is sent anywhere else, and **Unlink** removes the key,
+**Settings › Steam games and hours** shows the games on your Steam account, adds the ones
+you check, and keeps their hours up to date. It needs your own Steam Web API key and your
+profile link. The key, your Steam id and your profile name are kept in the settings file on
+your PC. Each time the app opens it asks Steam for your games and playtime, and saves the
+totals with your games. Your games are matched through IGDB, by their Steam ids. Nothing is sent anywhere else, and **Unlink** removes the key,
 the id and the name. Game Tracker isn't made or endorsed by Valve.
 
 Game info and covers come from [IGDB](https://www.igdb.com).

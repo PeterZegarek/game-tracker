@@ -226,6 +226,10 @@ pub fn GameBox(
     /// Only to look at, for the sample shelf in Settings.
     #[props(default)]
     sample: bool,
+    /// For picking several: a round check in the corner, filled when it's on.
+    checked: Option<bool>,
+    /// Runs once the cover shows, so it's downloaded.
+    on_cover: Option<EventHandler<()>>,
 ) -> Element {
     let mut state = use_context::<AppState>();
     let id = game.id;
@@ -251,7 +255,14 @@ pub fn GameBox(
     let face = rsx! {
         span { class: "blk", style: "background: linear-gradient(150deg, #ffffff2e, #0004), {color}; color: {ink}; font-size: {blank_font}px", "{title}" }
         if let Some(src) = art.clone() {
-            img { src, alt: "", draggable: "false", loading: "lazy", decoding: "async" }
+            img {
+                src,
+                alt: "",
+                draggable: "false",
+                loading: "lazy",
+                decoding: "async",
+                onload: move |_| if let Some(on_cover) = on_cover { on_cover.call(()) },
+            }
         }
     };
 
@@ -310,6 +321,8 @@ pub fn GameBox(
             // The scripts find a game's real box by this, so a sample has none.
             "data-box": if sample { None } else { Some(id) },
             tabindex: if sample { Some("-1") } else { None },
+            role: checked.map(|_| "checkbox"),
+            "aria-checked": checked.map(|on| if on { "true" } else { "false" }),
             "data-drag": if drag { Some("") } else { None },
             // What drag.js needs to draw this box again.
             "data-sp": shelf::spine_width(hours),
@@ -322,6 +335,13 @@ pub fn GameBox(
                 None => state.selected.set(Some(id)),
             },
             {body}
+            if checked.is_some() {
+                span { class: "tick",
+                    svg { width: "18", height: "18", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "3.4", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                        path { d: "M4.5 12.5l5 5L19.5 7" }
+                    }
+                }
+            }
         }
     }
 }

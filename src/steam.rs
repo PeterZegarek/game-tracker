@@ -1,21 +1,22 @@
-//! Hours from Steam, for people who link their account in Settings.
+//! Games and hours from Steam, for people who link their account in Settings.
 //!
 //! The Steam Web API key is the user's own and stays in the local config. It
 //! goes in a request header, so it never ends up in a web address or an error.
 //! Games are matched by Steam's own id, which IGDB lists, never by name.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::db::{Db, Game, HoursFrom, Status};
-use crate::igdb::{self, Credentials};
+use crate::db::{Db, Game, HoursFrom, NewGame, Status};
+use crate::igdb::{self, Credentials, SearchResult};
 
 const API_URL: &str = "https://api.steampowered.com";
 
 /// IGDB's id for "PC (Microsoft Windows)".
-const PC: i64 = 6;
+pub const PC: i64 = 6;
 
 pub const NO_GAMES: &str = "Steam sent no games. The key and the profile have to be from the same Steam account.";
 
@@ -37,15 +38,42 @@ pub struct Total {
     pub minutes: i64,
 }
 
-/// Everything found while linking, held until the first look is confirmed.
-/// Nothing is saved before that.
-#[derive(Clone, PartialEq)]
+/// A game on the Steam account that could be brought in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub appid: i64,
+    pub minutes: i64,
+    /// From IGDB, or just Steam's name when IGDB doesn't know it.
+    pub game: NewGame,
+    /// Its entry on the wishlist, which moves instead of a second one being added.
+    pub wished: Option<i64>,
+}
+
+/// Steam's total in hours, to a tenth. None if it was never played there.
+pub fn hours(minutes: i64) -> Option<f64> {
+    Some((minutes as f64 / 6.0).round() / 10.0).filter(|h| *h > 0.0)
+}
+
+/// Where an imported game goes unless something else is picked.
+pub fn first_place(minutes: i64) -> Status {
+    if hours(minutes).is_some() { Status::Finished } else { Status::Backlog }
+}
+
+/// Everything found on the account, held until the import is confirmed.
+/// No game is saved before that.
+#[derive(Clone, PartialEq, Default)]
 pub struct Link {
     pub key: String,
     pub steam_id: String,
     pub name: String,
     pub games: Vec<SteamGame>,
     pub totals: Vec<Total>,
+    /// The ones that aren't in the app.
+    pub new: Vec<Found>,
+    /// Games in the app that are on the account too.
+    pub here: Vec<i64>,
+    /// Opened by linking, not from an account that was linked before.
+    pub first: bool,
 }
 
 fn http() -> &'static reqwest::Client {
@@ -196,9 +224,79 @@ pub async fn link(key: String, profile: String, creds: Credentials, db: Db) -> R
     let steam_id = steam_id(&key, &profile).await?;
     let games = owned_games(&key, &steam_id).await?;
     let name = profile_name(&key, &steam_id).await.unwrap_or_else(|| "Your Steam account".into());
-    let (totals, asked) = match_games(&creds, &db.all()?, &games).await;
-    asked.map_err(|e| format!("Steam answered, but IGDB couldn't match the games: {e}"))?;
-    Ok(Link { key, steam_id, name, games, totals })
+    sort_out(Link { key, steam_id, name, games, totals: Vec::new(), new: Vec::new(), here: Vec::new(), first: true }, &creds, &db).await
+}
+
+/// The same look at an account that's already linked.
+pub async fn look_again(key: String, steam_id: String, name: String, creds: Credentials, db: Db) -> Result<Link, String> {
+    let games = owned_games(&key, &steam_id).await?;
+    sort_out(Link { key, steam_id, name, games, totals: Vec::new(), new: Vec::new(), here: Vec::new(), first: false }, &creds, &db).await
+}
+
+/// Looks the account's games up in IGDB and splits them into the ones in the
+/// app and the rest.
+async fn sort_out(link: Link, creds: &Credentials, db: &Db) -> Result<Link, String> {
+    let appids: Vec<i64> = link.games.iter().map(|g| g.appid).collect();
+    let catalog =
+        igdb::games_on_steam(creds, &appids).await.map_err(|e| format!("Steam answered, but IGDB couldn't match the games: {e}"))?;
+    let library = db.all()?;
+    let listed: Vec<(i64, i64)> = catalog.iter().map(|(appid, game)| (game.igdb_id, *appid)).collect();
+    let totals = totals(&library, &link.games, &listed);
+    let (new, here) = split(&library, &link.games, &catalog);
+    Ok(Link { totals, new, here, ..link })
+}
+
+/// The account's games that aren't in the app, most played first and the ones
+/// IGDB doesn't know last, and the ids of the ones in the app.
+fn split(library: &[Game], owned: &[SteamGame], catalog: &[(i64, SearchResult)]) -> (Vec<Found>, Vec<i64>) {
+    let mut listed: HashMap<i64, Vec<&SearchResult>> = HashMap::new();
+    for (appid, game) in catalog {
+        listed.entry(*appid).or_default().push(game);
+    }
+    let mut new: Vec<Found> = Vec::new();
+    let mut here: Vec<i64> = Vec::new();
+    // Editions of one game are one entry: IGDB id -> its place in `new`.
+    let mut places: HashMap<i64, usize> = HashMap::new();
+    for steam in owned {
+        let games = listed.get(&steam.appid).map(Vec::as_slice).unwrap_or_default();
+        let known = |g: &&Game| g.steam_appid == Some(steam.appid) || g.igdb_id.is_some_and(|id| games.iter().any(|x| x.igdb_id == id));
+        if let Some(game) = library.iter().filter(|g| g.status != Status::Wishlist).find(known) {
+            if !here.contains(&game.id) {
+                here.push(game.id);
+            }
+            continue;
+        }
+        let wished = library.iter().find(known);
+        let game = games
+            .iter()
+            .find(|g| wished.is_some_and(|w| w.igdb_id == Some(g.igdb_id)))
+            .or_else(|| games.iter().min_by_key(|g| g.igdb_id));
+        if let Some(place) = game.and_then(|g| places.get(&g.igdb_id)) {
+            let first = &mut new[*place];
+            if steam.minutes > first.minutes {
+                (first.appid, first.minutes) = (steam.appid, steam.minutes);
+            }
+            continue;
+        }
+        let game = match game {
+            Some(g) => {
+                places.insert(g.igdb_id, new.len());
+                NewGame {
+                    igdb_id: Some(g.igdb_id),
+                    title: g.title.clone(),
+                    cover_url: g.cover_url.clone(),
+                    release_year: g.release_year,
+                    owned_on: vec![PC],
+                    catalog_platforms: g.platforms.iter().map(|(id, _)| *id).collect(),
+                }
+            }
+            None if steam.name.trim().is_empty() => continue,
+            None => NewGame { title: steam.name.trim().to_string(), owned_on: vec![PC], ..Default::default() },
+        };
+        new.push(Found { appid: steam.appid, minutes: steam.minutes, game, wished: wished.map(|w| w.id) });
+    }
+    new.sort_by_cached_key(|f| (f.game.igdb_id.is_none(), std::cmp::Reverse(f.minutes), f.game.title.to_lowercase()));
+    (new, here)
 }
 
 /// The regular check: asks Steam and works out the totals to save.
@@ -274,6 +372,35 @@ mod tests {
         assert_eq!(totals(&picked, &owned, &[]), [Total { id: other, appid: 500, minutes: 5 }]);
         // And it wins over the one IGDB lists.
         assert_eq!(totals(&picked, &owned, &[(2, 600)]), [Total { id: other, appid: 500, minutes: 5 }]);
+    }
+
+    #[test]
+    fn the_account_splits_into_new_and_here() {
+        let dir = std::env::temp_dir().join(format!("game-tracker-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = Db::new(dir.join("games.sqlite"));
+        db.init().unwrap();
+        let add = |igdb_id, platform, status| {
+            let game = NewGame { igdb_id: Some(igdb_id), title: igdb_id.to_string(), owned_on: vec![platform], ..Default::default() };
+            db.insert(&game, status).unwrap()
+        };
+        let on_pc = add(1, PC, Status::Finished);
+        let on_switch = add(2, 130, Status::Backlog);
+        let wished = add(3, PC, Status::Wishlist);
+        let by_hand = add(4, PC, Status::Playing);
+        let library: Vec<Game> =
+            db.all().unwrap().into_iter().map(|g| if g.id == by_hand { Game { steam_appid: Some(40), ..g } } else { g }).collect();
+        let steam = |appid, minutes| SteamGame { appid, name: format!("Steam {appid}"), minutes };
+        let igdb = |id: i64| SearchResult { igdb_id: id, title: format!("IGDB {id}"), release_year: Some(2011), cover_url: None, platforms: vec![(PC, "PC".into())] };
+        let owned = [steam(10, 5), steam(20, 5), steam(30, 0), steam(40, 9), steam(50, 60), steam(51, 600), steam(60, 900), steam(70, 0), SteamGame { appid: 80, name: String::new(), minutes: 7 }];
+        // 50 and 51 are editions of one game, and nobody lists 60 and 80.
+        let catalog = [(10, igdb(1)), (20, igdb(2)), (30, igdb(33)), (30, igdb(3)), (40, igdb(44)), (50, igdb(5)), (51, igdb(5)), (70, igdb(7))];
+        let (new, here) = split(&library, &owned, &catalog);
+        assert_eq!(here, [on_pc, on_switch, by_hand]);
+        let seen: Vec<_> = new.iter().map(|f| (f.appid, f.minutes, f.game.title.as_str(), f.wished)).collect();
+        assert_eq!(seen, [(51, 600, "IGDB 5", None), (30, 0, "IGDB 3", Some(wished)), (70, 0, "IGDB 7", None), (60, 900, "Steam 60", None)]);
+        assert_eq!((first_place(600), first_place(2), first_place(0)), (Status::Finished, Status::Backlog, Status::Backlog));
+        assert!(new.iter().all(|f| f.game.owned_on == [PC]));
     }
 
     #[test]

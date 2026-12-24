@@ -1,6 +1,6 @@
-//! "What do you play on?": pick the platforms you own (first launch and
-//! Settings). Common ones are tiles; anything else comes from the IGDB list
-//! and gets a tile too.
+//! "What do you play on?": pick the platforms you own, from Settings.
+//! Common ones are tiles; anything else comes from the IGDB list and gets a
+//! tile too.
 
 use dioxus::prelude::*;
 
@@ -160,7 +160,7 @@ pub fn PlatformPicker() -> Element {
                     button { class: "btn pri lg", onclick: move |_| finish(true),
                         if count == 1 { "Save 1 platform" } else { "Save {count} platforms" }
                     }
-                    button { class: "btn plain lg", onclick: move |_| finish(false), if state.config.read().platforms_asked { "Cancel" } else { "Skip for now" } }
+                    button { class: "btn plain lg", onclick: move |_| finish(false), "Cancel" }
                 }
             }
         }

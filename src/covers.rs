@@ -8,6 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use futures_util::StreamExt;
 
 use crate::cover_color;
 use crate::db::Db;
@@ -123,7 +124,9 @@ pub async fn fill_colors(db: Db, cache: PathBuf) -> usize {
             Some((id, color.await.ok()??))
         }
     });
-    let found: Vec<(i64, String)> = futures_util::future::join_all(jobs).await.into_iter().flatten().collect();
+    // A few at a time: an import can bring in hundreds of covers.
+    let found: Vec<Option<(i64, String)>> = futures_util::stream::iter(jobs).buffer_unordered(8).collect().await;
+    let found: Vec<(i64, String)> = found.into_iter().flatten().collect();
     let count = found.len();
     let saved = count > 0 && tokio::task::spawn_blocking(move || db.set_cover_colors(&found).is_ok()).await.unwrap_or(false);
     if saved { count } else { 0 }

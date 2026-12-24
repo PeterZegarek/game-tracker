@@ -92,23 +92,8 @@ pub fn SettingsView() -> Element {
 
     let restore = move |_| {
         spawn(async move {
-            let backups = state.config.read().backups_folder();
-            let Some(file) = rfd::AsyncFileDialog::new()
-                .set_title("Pick a backup to restore")
-                .set_directory(&backups)
-                .add_filter("Game Tracker backup", &["sqlite"])
-                .pick_file()
-                .await
-            else {
-                return;
-            };
-            let safety = backups.join(format!("before-restore-{}.sqlite", chrono::Local::now().format("%Y-%m-%d_%H%M%S")));
-            let _ = std::fs::create_dir_all(&backups);
-            if state.check(state.db().restore_from(file.path(), &safety)).is_some() {
+            if let Some(safety) = restore_backup(state).await {
                 state.notify(format!("Restored. Your previous data was saved as {}", safety.display()));
-                state.refresh();
-                state.fill_colors();
-                state.check_steam(false);
             }
         });
     };
@@ -315,11 +300,7 @@ pub fn SettingsView() -> Element {
                             }
                         }
                         if show_help() {
-                            ol { class: "soft help",
-                                li { "Sign in at dev.twitch.tv/console/apps and register an application (it's free)." }
-                                li { "Use the redirect URL https://localhost, which is never used, and the client type Confidential." }
-                                li { "Copy its Client ID, make a new Client Secret, and paste both here." }
-                            }
+                            super::guide::TwitchSteps { guide: false }
                         }
                     }
                 }
@@ -327,6 +308,25 @@ pub fn SettingsView() -> Element {
             }
         }
     }
+}
+
+/// Asks for a backup and restores it. Returns where the previous data went, or
+/// None when nothing was picked or it failed.
+pub async fn restore_backup(state: AppState) -> Option<std::path::PathBuf> {
+    let backups = state.config.peek().backups_folder();
+    let file = rfd::AsyncFileDialog::new()
+        .set_title("Pick a backup to restore")
+        .set_directory(&backups)
+        .add_filter("Game Tracker backup", &["sqlite"])
+        .pick_file()
+        .await?;
+    let safety = backups.join(format!("before-restore-{}.sqlite", chrono::Local::now().format("%Y-%m-%d_%H%M%S")));
+    let _ = std::fs::create_dir_all(&backups);
+    state.check(state.db().restore_from(file.path(), &safety))?;
+    state.refresh();
+    state.fill_colors();
+    state.check_steam(false);
+    Some(safety)
 }
 
 /// One of the visual options. The whole row can be pressed.
