@@ -278,23 +278,15 @@ impl Platforms {
         self.list.iter().find(|t| t.platform.igdb_id == id)
     }
 
-    /// Platforms still owned (not "used to own").
-    pub fn owned(&self) -> impl Iterator<Item = &PlatformTag> {
-        self.list.iter().filter(|t| !t.platform.used_to_own)
-    }
-
-    /// Owned platforms that can run a game listed on `catalog` (natively first).
-    /// An empty catalog (a game added by hand) means any owned platform.
+    /// Your platforms that can run a game listed on `catalog`: natively first,
+    /// and the ones you used to own after the ones you have. An empty catalog
+    /// (a game added by hand) means any of them.
     pub fn can_run(&self, catalog: &[i64]) -> Vec<&PlatformTag> {
-        if catalog.is_empty() {
-            return self.owned().collect();
-        }
-        let mut native: Vec<&PlatformTag> = self.owned().filter(|t| catalog.contains(&t.platform.igdb_id)).collect();
-        let compat = self
-            .owned()
-            .filter(|t| !catalog.contains(&t.platform.igdb_id) && t.plays.iter().any(|id| catalog.contains(id)));
-        native.extend(compat);
-        native
+        let native = |t: &PlatformTag| catalog.is_empty() || catalog.contains(&t.platform.igdb_id);
+        let mut runs: Vec<&PlatformTag> =
+            self.list.iter().filter(|t| native(t) || t.plays.iter().any(|id| catalog.contains(id))).collect();
+        runs.sort_by_key(|t| (t.platform.used_to_own, !native(t)));
+        runs
     }
 }
 
@@ -575,5 +567,11 @@ mod tests {
         assert_eq!(ids(mine.can_run(&[130])), [130, 508]);
         assert_eq!(ids(mine.can_run(&[6, 167])), [6]);
         assert!(mine.can_run(&[167]).is_empty());
+        // One you used to own is offered too, after the ones you have.
+        let old = MyPlatform { used_to_own: true, ..p(5, "Wii") };
+        let mine = Platforms::new(vec![old, p(6, "PC (Microsoft Windows)")], platforms::builtin_id_for_name);
+        assert_eq!(ids(mine.can_run(&[5])), [5]);
+        assert_eq!(ids(mine.can_run(&[5, 6])), [6, 5]);
+        assert_eq!(ids(mine.can_run(&[])), [6, 5]);
     }
 }

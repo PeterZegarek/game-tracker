@@ -230,7 +230,8 @@ pub fn AddGame() -> Element {
                                 if owned.is_some() {
                                     note.push("on your shelves".to_string());
                                 } else if let Some(t) = runs.first() {
-                                    note.push(format!("plays on {}", everyday_name(&t.platform).replace(' ', "\u{a0}")));
+                                    let name = everyday_name(&t.platform).replace(' ', "\u{a0}");
+                                    note.push(if t.platform.used_to_own { format!("on your old {name}") } else { format!("plays on {name}") });
                                 } else if !platforms.list.is_empty() {
                                     note.push("not on your platforms".to_string());
                                 }
@@ -343,8 +344,8 @@ pub fn AddGame() -> Element {
                             }
                             if !p.choices.is_empty() {
                                 // Keeps its room on the wishlist, so the bar doesn't jump.
-                                div { class: if status() == Status::Wishlist { "f away" } else { "f" }, "I own it on",
-                                    div { class: "row", role: "group", "aria-label": "I own it on",
+                                div { class: if status() == Status::Wishlist { "f away" } else { "f" }, "Platforms",
+                                    div { class: "row", role: "group", "aria-label": "Platforms",
                                         for pid in p.choices.clone() {
                                             if let Some(tag) = platforms.tag(pid) {
                                                 button {

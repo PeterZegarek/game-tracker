@@ -134,7 +134,7 @@ pub fn PlatformPicker() -> Element {
                 if count > 0 {
                     section { style: "margin-top: 34px; display: flex; flex-direction: column; gap: 10px",
                         h3 { "Do you still own them?" }
-                        p { class: "soft", style: "margin-bottom: 8px", "A platform you used to own stays on your old games but isn't offered for new ones." }
+                        p { class: "soft", style: "margin-bottom: 8px", "You can still pick a platform you used to own for the games you played on it." }
                         for (i, p) in chosen().into_iter().enumerate() {
                             div { key: "{p.igdb_id}", class: "own-row",
                                 span { "{everyday_name(&p)}" }

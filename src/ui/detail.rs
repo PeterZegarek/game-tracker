@@ -172,7 +172,7 @@ pub fn GameDetail(id: i64) -> Element {
     if game.status != Status::Wishlist {
         let names: Vec<String> = game.owned_on.iter().filter_map(|p| platforms.tag(*p)).map(|t| everyday_name(&t.platform)).collect();
         if !names.is_empty() {
-            facts.push(("Have it on", names.join(", ")));
+            facts.push((if names.len() == 1 { "Platform" } else { "Platforms" }, names.join(", ")));
         }
     }
     if let Some(y) = game.release_year {
@@ -405,7 +405,6 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
     let plats: Vec<(i64, String)> = platforms
         .list
         .iter()
-        .filter(|t| !t.platform.used_to_own || owned.contains(&t.platform.igdb_id))
         .map(|t| (t.platform.igdb_id, everyday_name(&t.platform)))
         .collect();
     let runs: Vec<(HoursCategory, String)> = HoursCategory::ALL.into_iter().map(|c| (c, c.label().to_string())).collect();
@@ -444,8 +443,8 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                         {pills("Status", statuses, move |v| v == current_status, false, move |v| draft.write().status = v)}
                     }
                     if !plats.is_empty() {
-                        div { class: "f", "I have it on",
-                            {pills("I have it on", plats, move |v| owned.contains(&v), false, move |v| {
+                        div { class: "f", "Platforms",
+                            {pills("Platforms", plats, move |v| owned.contains(&v), false, move |v| {
                                 let mut d = draft.write();
                                 if let Some(i) = d.owned_on.iter().position(|x| *x == v) {
                                     d.owned_on.remove(i);
