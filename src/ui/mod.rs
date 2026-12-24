@@ -335,6 +335,19 @@ pub fn App() -> Element {
         });
     });
 
+    dioxus::desktop::use_asset_handler(crate::swords::ROUTE, move |request, responder| {
+        let response = match crate::swords::picture(request.uri().path()) {
+            Some(bytes) => dioxus::desktop::wry::http::Response::builder()
+                .header("Content-Type", "image/png")
+                .header("Cache-Control", "max-age=31536000, immutable")
+                .body(bytes.to_vec()),
+            None => dioxus::desktop::wry::http::Response::builder().status(404).body(Vec::new()),
+        };
+        if let Ok(response) = response {
+            responder.respond(response);
+        }
+    });
+
     // Create the database (or upgrade its schema) once, and ask about
     // platforms on first launch.
     use_hook(move || {
@@ -494,7 +507,7 @@ fn icon_gear() -> Element {
 // ---- Small display helpers shared by several views ----
 
 /// Plain-text rating for places that can only hold text (dropdowns,
-/// button captions): 7 -> "7" or "3.5 stars".
+/// button captions): 7 -> "7", "3.5 stars" or "Katana".
 pub fn format_rating(rating: i64, display: RatingDisplay) -> String {
     match display {
         RatingDisplay::OutOfTen => format!("{rating}"),
@@ -502,15 +515,24 @@ pub fn format_rating(rating: i64, display: RatingDisplay) -> String {
             let stars = rating as f64 / 2.0;
             if stars == 1.0 { "1 star".to_string() } else { format!("{stars} stars") }
         }
+        RatingDisplay::Swords => crate::swords::name(rating).to_string(),
     }
 }
 
-/// A rating as drawn on screen: the number, or star shapes where a half
-/// point is a real half star. `star` is each star's size in pixels.
+/// A rating as drawn on screen: the number, star shapes where a half point is
+/// a real half star, or a sword and its name. `star` is each star's size in pixels.
 #[component]
 pub fn Rating(rating: i64, display: RatingDisplay, star: Option<u32>) -> Element {
     if display == RatingDisplay::OutOfTen {
         return rsx! { "{rating}" };
+    }
+    if display == RatingDisplay::Swords {
+        return rsx! {
+            span { class: "sword",
+                Sword { score: rating, big: false }
+                "{crate::swords::name(rating)}"
+            }
+        };
     }
     let size = star.unwrap_or(14);
     let full = (rating / 2) as usize;
@@ -526,6 +548,12 @@ pub fn Rating(rating: i64, display: RatingDisplay, star: Option<u32>) -> Element
             }
         }
     }
+}
+
+/// A score's sword. Its name is always written next to it.
+#[component]
+pub fn Sword(score: i64, big: bool) -> Element {
+    rsx! { img { src: crate::swords::src(score, big), alt: "", draggable: "false", decoding: "sync" } }
 }
 
 #[component]
@@ -567,6 +595,7 @@ mod tests {
         assert_eq!(format_rating(10, RatingDisplay::Stars), "5 stars");
         assert_eq!(format_rating(2, RatingDisplay::Stars), "1 star");
         assert_eq!(format_rating(7, RatingDisplay::OutOfTen), "7");
+        assert_eq!(format_rating(7, RatingDisplay::Swords), "Katana");
     }
 
     #[test]

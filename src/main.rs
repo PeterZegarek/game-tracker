@@ -12,6 +12,7 @@ mod relocate;
 mod share;
 mod shelf;
 mod steam;
+mod swords;
 mod ui;
 
 use dioxus::desktop::tao::window::Icon;

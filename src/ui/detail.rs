@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 
 use super::cabinet::{ENOUGH_REPORTS, PAUSED_TEXT, SpineHours, color_of, hours_text, reported_hours, typical_hours};
 use super::steam::{HoursSource, SteamSays, shows_steam};
-use super::{AppState, Modal, Rating, format_rating};
+use super::{AppState, Modal, Rating, Sword, format_rating};
 use crate::config::RatingDisplay;
 use crate::cover_color;
 use crate::covers;
@@ -223,6 +223,13 @@ pub fn GameDetail(id: i64) -> Element {
                 div { class: "game-col",
                     div { class: "big-score",
                         match game.rating {
+                            Some(r) if display == RatingDisplay::Swords => rsx! {
+                                Sword { score: r, big: true }
+                                div {
+                                    "{format_rating(r, display)}"
+                                    p { class: "soft", "{r} out of 10" }
+                                }
+                            },
                             Some(r) => rsx! { Rating { rating: r, display, star: 48 } },
                             None => rsx! {
                                 span { class: "big-status",
@@ -404,6 +411,7 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
         let label = match display {
             RatingDisplay::OutOfTen => n.to_string(),
             RatingDisplay::Stars => format_rating(n, display).replace(" stars", "").replace(" star", ""),
+            RatingDisplay::Swords => format!("{n} {}", format_rating(n, display)),
         };
         (Some(n), label)
     }));

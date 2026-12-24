@@ -18,6 +18,8 @@ pub enum RatingDisplay {
     OutOfTen,
     /// Show half the stored value as stars: 7 -> 3.5 stars.
     Stars,
+    /// Show a named sword for each score: 7 -> Katana.
+    Swords,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -33,6 +35,9 @@ pub struct Config {
     pub steam_id: String,
     pub steam_name: String,
     pub rating_display: RatingDisplay,
+    /// Swords are written here, not in `rating_display`: versions before 0.6
+    /// drop the whole file, keys and all, over a word they don't know.
+    swords: bool,
     /// Set once the first-launch platform question was answered or skipped.
     pub platforms_asked: bool,
     /// The Hours switch. Stored inverted so that a config written before the
@@ -55,8 +60,25 @@ impl Config {
     pub fn load() -> Self {
         Self::config_file()
             .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|text| Self::from_json(&text))
             .unwrap_or_default()
+    }
+
+    fn from_json(text: &str) -> Option<Self> {
+        let mut config: Config = serde_json::from_str(text).ok()?;
+        if config.swords {
+            config.rating_display = RatingDisplay::Swords;
+        }
+        Some(config)
+    }
+
+    fn to_json(&self) -> Result<String, String> {
+        let mut config = self.clone();
+        config.swords = config.rating_display == RatingDisplay::Swords;
+        if config.swords {
+            config.rating_display = RatingDisplay::OutOfTen;
+        }
+        serde_json::to_string_pretty(&config).map_err(|e| e.to_string())
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -64,8 +86,7 @@ impl Config {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| e.to_string())
+        std::fs::write(path, self.to_json()?).map_err(|e| e.to_string())
     }
 
     /// The chosen data folder, or Documents/GameTracker if none was chosen yet.
@@ -94,5 +115,23 @@ impl Config {
 
     pub fn has_igdb_credentials(&self) -> bool {
         !self.igdb_client_id.trim().is_empty() && !self.igdb_client_secret.trim().is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_versions_can_read_a_config_with_swords() {
+        let mut config = Config { rating_display: RatingDisplay::Swords, steam_id: "7".into(), ..Default::default() };
+        let text = config.to_json().unwrap();
+        assert!(text.contains(r#""rating_display": "OutOfTen""#) && !text.contains("Swords"));
+        let back = Config::from_json(&text).unwrap();
+        assert_eq!((back.rating_display, back.steam_id.as_str()), (RatingDisplay::Swords, "7"));
+        // And picking stars afterwards sticks.
+        config = back;
+        config.rating_display = RatingDisplay::Stars;
+        assert_eq!(Config::from_json(&config.to_json().unwrap()).unwrap().rating_display, RatingDisplay::Stars);
     }
 }

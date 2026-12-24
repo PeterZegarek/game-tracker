@@ -77,6 +77,11 @@ p { margin: 0; }
 .line { display: flex; align-items: flex-end; position: relative; transition: min-height .2s ease-out; -webkit-box-reflect: below 0 linear-gradient(transparent 88%, #0005); }
 .slab { position: relative; display: flex; align-items: center; flex-wrap: wrap; row-gap: 0; gap: 0 16px; min-height: 48px; color: #fff; font-size: 15px; font-weight: 500; box-shadow: inset 0 1.5px 0 var(--lip), inset 0 -1.5px 0 #ffffff24, 0 14px 22px #0007; }
 .slab > b { font-weight: 800; line-height: 1; min-width: 46px; font-variant-numeric: tabular-nums; }
+/* Scores as swords: a taller edge, so the sword fits inside it. */
+.sword { display: inline-flex; align-items: center; gap: 12px; font-size: 21px; white-space: nowrap; }
+.sword img { width: 52px; height: 52px; margin-left: -4px; }
+.slab:has(.sword) { min-height: 56px; }
+.slab b:has(.sword) { display: flex; }
 .slab .stars { display: inline-flex; gap: 2px; }
 .strip { height: 9px; position: relative; background: #ffffff14; box-shadow: inset 0 1.5px 0 #ffffff80, 0 10px 16px #0006; }
 .aim .slab, [data-aim] .slab { box-shadow: inset 0 2px 0 #fff, 0 14px 22px #0007; }
@@ -190,6 +195,9 @@ section:has(> .redraw) > .bd { display: none; }
 .bs b { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 24px; font-weight: 800; line-height: 1; white-space: nowrap; }
 .bs .bs-title { flex: 1; min-height: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .big-score { font-size: 72px; font-weight: 900; line-height: 1; min-height: 72px; display: flex; align-items: center; }
+.big-score img { width: 132px; height: 132px; margin-right: 22px; }
+.big-score:has(img) { font-size: 52px; }
+.big-score p { font-size: 20px; font-weight: 500; line-height: 1; margin-top: 10px; }
 .big-score .stars { display: inline-flex; gap: 4px; }
 .big-status { font-size: 40px; }
 .game-title { font-size: 36px; line-height: 1.1; margin: 12px 0 8px; }
@@ -211,6 +219,14 @@ section:has(> .redraw) > .bd { display: none; }
 .fin-scores { display: flex; gap: 8px; margin: 30px 0 26px; flex-wrap: wrap; }
 .fin-scores .btn { flex: 1 1 74px; min-height: 64px; border-radius: 20px; font-size: 26px; font-weight: 900; padding: 0 6px; }
 .fin-scores .stars { display: inline-flex; gap: 1px; }
+.fin-swords { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; margin: 30px 0 26px; }
+.fin-swords .btn { min-height: 132px; padding: 12px 0 10px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; gap: 7px; font-size: 15px; background: none; box-shadow: none; color: #fff; }
+.fin-swords img { width: min(72px, 86%); }
+.fin-swords b { font-weight: 700; line-height: 1; white-space: nowrap; }
+.fin-swords span { color: #cfccd8; line-height: 1; font-weight: 500; }
+.fin-swords .btn:hover { background: #ffffff14; }
+.fin-swords .btn.on { background: #ffffff24; box-shadow: inset 0 0 0 2.5px #fff; }
+@media (max-width: 900px) { .fin-swords { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .mini-cab { border-radius: 40px; background: linear-gradient(#232128, #1a181e); box-shadow: inset 0 0 0 1.5px #ffffff38; overflow: clip; }
 .fin-hours { display: flex; flex-wrap: wrap; gap: 16px 26px; margin-top: 18px; align-items: flex-end; }
 
@@ -277,6 +293,11 @@ button.opt:last-child { border-radius: 0 0 24px 24px; }
 button.opt:focus-visible { outline-offset: -3px; }
 .opt b { display: block; font-size: 17px; font-weight: 700; }
 .opt .soft { display: block; margin-top: 3px; line-height: 1.4; }
+.swords { list-style: none; margin: 4px 0 2px; padding: 0; width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 14px 6px; }
+.swords li { display: grid; justify-items: center; gap: 5px; font-size: 14px; }
+.swords img { width: 40px; height: 40px; }
+.opt .swords b { font-size: 14px; }
+.swords span { color: #cfccd8; line-height: 1; }
 .opt .track { flex: none; width: 48px; height: 28px; border-radius: 14px; }
 .opt .knob { width: 22px; height: 22px; border-radius: 11px; }
 @media (max-width: 560px) { .opt { padding: 14px 16px; } .sample .line { padding-left: 16px; } .sample .slab { padding: 0 16px; } }

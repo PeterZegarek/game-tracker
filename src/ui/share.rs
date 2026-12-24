@@ -81,7 +81,7 @@ pub fn ShareImage() -> Element {
     // The picture for the switches as they are now. Until it's drawn the
     // first one stays up.
     let shown = drawn.read().iter().find(|d| d.look == look).or(drawn.read().first()).cloned();
-    let ratio = shown.as_ref().map_or_else(|| share::ratio(&ranked, look.0, look.1), |d| d.picture.ratio);
+    let ratio = shown.as_ref().map_or_else(|| share::ratio(&ranked, state.config.peek().rating_display, look.0, look.1), |d| d.picture.ratio);
 
     // Copy and Save can be pressed early: they finish once their picture is drawn.
     let picture = move || async move {

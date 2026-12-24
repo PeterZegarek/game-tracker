@@ -145,6 +145,7 @@ pub fn spoken_name(game: &Game, display: RatingDisplay, hours: Option<f64>, kind
         parts.push(match display {
             RatingDisplay::OutOfTen => format!("{r} out of 10"),
             RatingDisplay::Stars => super::format_rating(r, display),
+            RatingDisplay::Swords => format!("{}, {r} out of 10", super::format_rating(r, display)),
         });
     }
     if let Some(h) = hours {
@@ -377,8 +378,10 @@ pub fn Shelf(
         sizes.pad
     );
     let label_size = if small_label.unwrap_or(false) { 22 } else { 32 };
-    let stars = state.rating_display() == RatingDisplay::Stars && matches!(shelf, ShelfKey::Score(_));
-    let label_style = if stars { format!("font-size: {label_size}px; min-width: 132px") } else { format!("font-size: {label_size}px; min-width: 46px") };
+    let label_style = match shelf {
+        ShelfKey::Score(_) => score_style(state.rating_display()).to_string(),
+        _ => format!("font-size: {label_size}px; min-width: 46px"),
+    };
 
     let name = match shelf {
         ShelfKey::Score(s) => format!("Rated {s}"),
@@ -491,7 +494,16 @@ pub fn Shelf(
     }
 }
 
-/// The big label on a score's shelf edge: the number, or stars.
+/// How wide the label is, so what follows it lines up from shelf to shelf.
+pub fn score_style(display: RatingDisplay) -> &'static str {
+    match display {
+        RatingDisplay::OutOfTen => "font-size: 32px; min-width: 46px",
+        RatingDisplay::Stars => "font-size: 32px; min-width: 132px",
+        RatingDisplay::Swords => "min-width: 204px",
+    }
+}
+
+/// The big label on a score's shelf edge: the number, stars, or a sword.
 pub fn score_label(score: i64, display: RatingDisplay) -> Element {
     rsx! { Rating { rating: score, display, star: 24 } }
 }

@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 
-use super::cabinet::{GameBox, SpineHours, color_of, count_text, score_label, total_hours_text};
+use super::cabinet::{GameBox, SpineHours, color_of, count_text, score_label, score_style, total_hours_text};
 use super::{AppState, Modal};
 use crate::platforms::everyday_name;
 use crate::config::{Config, DB_FILE_NAME, RatingDisplay};
@@ -142,7 +142,6 @@ pub fn SettingsView() -> Element {
         sample_info = format!("{sample_info}, {}", total_hours_text(sample_hours));
     }
     let sample_color = sample.first().map(color_of).unwrap_or_default();
-    let stars = config.rating_display == RatingDisplay::Stars;
     let last = match last_backup {
         Some(when) => format!("Last backup: {when}. Each one is a dated copy."),
         None => "No backups yet. Each one is a dated copy.".to_string(),
@@ -191,7 +190,7 @@ pub fn SettingsView() -> Element {
                                 div {
                                     class: "slab",
                                     style: "background: linear-gradient({sample_color}38, {sample_color}14), #ffffff17; --lip: #ffffff80",
-                                    b { style: if stars { "font-size: 32px; min-width: 132px" } else { "font-size: 32px; min-width: 46px" }, {score_label(score, config.rating_display)} }
+                                    b { style: score_style(config.rating_display), {score_label(score, config.rating_display)} }
                                     span { "{sample_info}" }
                                 }
                             }
@@ -200,20 +199,28 @@ pub fn SettingsView() -> Element {
                             div { class: "opt",
                                 span {
                                     b { "Ratings" }
-                                    span { class: "soft", "Saved as 1 to 10 either way. Stars show half the score." }
+                                    span { class: "soft", "Saved as 1 to 10 whichever you pick." }
                                 }
                                 div { class: "row", role: "group", "aria-label": "Show ratings as",
-                                    button {
-                                        class: if !stars { "btn on" } else { "btn" },
-                                        "aria-pressed": if !stars { "true" } else { "false" },
-                                        onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::OutOfTen),
-                                        "1 to 10"
+                                    for (choice, name) in [(RatingDisplay::OutOfTen, "1 to 10"), (RatingDisplay::Stars, "Stars"), (RatingDisplay::Swords, "Swords")] {
+                                        button {
+                                            key: "{name}",
+                                            class: if config.rating_display == choice { "btn on" } else { "btn" },
+                                            "aria-pressed": if config.rating_display == choice { "true" } else { "false" },
+                                            onclick: move |_| save_config(&|c| c.rating_display = choice),
+                                            "{name}"
+                                        }
                                     }
-                                    button {
-                                        class: if stars { "btn on" } else { "btn" },
-                                        "aria-pressed": if stars { "true" } else { "false" },
-                                        onclick: move |_| save_config(&|c| c.rating_display = RatingDisplay::Stars),
-                                        "Stars"
+                                }
+                                if config.rating_display == RatingDisplay::Swords {
+                                    ol { class: "swords",
+                                        for score in 1..=10 {
+                                            li { key: "{score}",
+                                                super::Sword { score, big: false }
+                                                b { "{crate::swords::name(score)}" }
+                                                span { "{score}" }
+                                            }
+                                        }
                                     }
                                 }
                             }

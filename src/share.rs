@@ -36,7 +36,6 @@ const BOTTOM: f32 = 30.0;
 const CASE_R: f32 = 48.0;
 /// Room between a shelf's boxes and the sides of the case.
 const SHELF_SIDE: f32 = 30.0;
-const EDGE_H: f32 = 46.5;
 const EMPTY_H: f32 = 140.0;
 /// Upper rows of a crowded shelf stand on a thin strip, then the next row starts.
 const STRIP_H: f32 = 12.0;
@@ -102,6 +101,11 @@ fn box_height(score: i64) -> f32 {
         8 => 171.0,
         _ => 141.0,
     }
+}
+
+/// The shelf edge, taller with swords so they can be made out.
+fn edge_height(display: RatingDisplay) -> f32 {
+    if display == RatingDisplay::Swords { 60.0 } else { 46.5 }
 }
 
 /// Space between boxes, and above the boxes, on a shelf.
@@ -177,6 +181,8 @@ impl Placed<'_> {
 struct Shelf<'a> {
     score: i64,
     height: f32,
+    /// Height of the edge with the score.
+    edge: f32,
     /// Games per row, best first.
     rows: Vec<Vec<Placed<'a>>>,
 }
@@ -184,7 +190,7 @@ struct Shelf<'a> {
 impl Shelf<'_> {
     fn total_height(&self) -> f32 {
         let n = self.rows.len().max(1) as f32;
-        shelf_top(self.score) + n * self.height + (n - 1.0) * (STRIP_H + ROW_GAP) + EDGE_H
+        shelf_top(self.score) + n * self.height + (n - 1.0) * (STRIP_H + ROW_GAP) + self.edge
     }
 
     fn row_width(&self, row: &[Placed]) -> f32 {
@@ -200,7 +206,7 @@ fn shelf_room() -> f32 {
 
 /// Every used score gets its own full-width shelf. A crowded shelf turns its
 /// lowest ranked boxes spine out, then opens another row, like the app does.
-fn layout(ranked: &[Game], hours_on: bool) -> Vec<Shelf<'_>> {
+fn layout(ranked: &[Game], display: RatingDisplay, hours_on: bool) -> Vec<Shelf<'_>> {
     (1..=10)
         .rev()
         .filter_map(|score| {
@@ -227,7 +233,7 @@ fn layout(ranked: &[Game], hours_on: bool) -> Vec<Shelf<'_>> {
                         .collect()
                 })
                 .collect();
-            Some(Shelf { score, height, rows })
+            Some(Shelf { score, height, edge: edge_height(display), rows })
         })
         .collect()
 }
@@ -241,8 +247,8 @@ fn footer_height() -> f32 {
 }
 
 /// Width over height of the finished picture, known before it's drawn.
-pub fn ratio(ranked: &[Game], hours_on: bool, strip_on: bool) -> f64 {
-    px(WIDTH) as f64 / px(picture_height(&layout(ranked, hours_on), strip_on)) as f64
+pub fn ratio(ranked: &[Game], display: RatingDisplay, hours_on: bool, strip_on: bool) -> f64 {
+    px(WIDTH) as f64 / px(picture_height(&layout(ranked, display, hours_on), strip_on)) as f64
 }
 
 /// The light strip needs some room above and below the case.
@@ -338,7 +344,7 @@ pub fn render(
     strip_on: bool,
 ) -> Picture {
     let fonts = Fonts::load();
-    let shelves = layout(ranked, hours_on);
+    let shelves = layout(ranked, display, hours_on);
     let room = if strip_on { STRIP_ROOM } else { 0.0 };
     let height = picture_height(&shelves, strip_on);
     let mut img = RgbaImage::from_pixel(px(WIDTH), px(height), Rgba([BG[0], BG[1], BG[2], 255]));
@@ -460,7 +466,7 @@ fn draw_shelf(
             }
         }
         let bottom = tops[r] + h;
-        let below = if r < last { STRIP_H } else { EDGE_H };
+        let below = if r < last { STRIP_H } else { s.edge };
         composite(img, &layer, cx, layer_top, case, bottom, below);
         if r < last {
             fill_rect(img, cx, bottom, cw, STRIP_H, WHITE, 0.08, case);
@@ -469,23 +475,51 @@ fn draw_shelf(
     }
 
     // The shelf edge: tinted glass in the best game's color with a bright top line.
-    let top = y + total - EDGE_H;
-    fill_rect(img, cx, top, cw, EDGE_H, WHITE, 0.11, case);
-    for i in 0..(EDGE_H * SCALE).ceil() as usize {
-        let t = i as f32 / (EDGE_H * SCALE);
+    let top = y + total - s.edge;
+    fill_rect(img, cx, top, cw, s.edge, WHITE, 0.11, case);
+    for i in 0..(s.edge * SCALE).ceil() as usize {
+        let t = i as f32 / (s.edge * SCALE);
         fill_rect(img, cx, top + i as f32 / SCALE, cw, 1.0 / SCALE, color, 0.4 + (0.11 - 0.4) * t, case);
     }
     fill_rect(img, cx, top, cw, 2.5, WHITE, 0.75, case);
-    fill_rect(img, cx, top + EDGE_H - 2.0, cw, 2.0, WHITE, 0.125, case);
-    let mid = top + EDGE_H / 2.0;
-    if display == RatingDisplay::Stars {
-        stars(img, s.score, cx + cw / 2.0, mid, 26.0, WHITE);
-    } else {
-        let size = EDGE_H * 0.66;
-        let label = s.score.to_string();
-        let w = measure(&fonts.heavy, &label, size);
-        text(img, &fonts.heavy, &label, cx + (cw - w) / 2.0, mid + size * 0.36, size, WHITE);
+    fill_rect(img, cx, top + s.edge - 2.0, cw, 2.0, WHITE, 0.125, case);
+    let mid = top + s.edge / 2.0;
+    match display {
+        RatingDisplay::Stars => stars(img, s.score, cx + cw / 2.0, mid, 26.0, WHITE),
+        RatingDisplay::Swords => sword(img, fonts, s.score, cx + cw / 2.0, mid),
+        RatingDisplay::OutOfTen => {
+            let size = s.edge * 0.66;
+            let label = s.score.to_string();
+            let w = measure(&fonts.heavy, &label, size);
+            text(img, &fonts.heavy, &label, cx + (cw - w) / 2.0, mid + size * 0.36, size, WHITE);
+        }
     }
+}
+
+/// Draws a score's sword and its name, centered together on (cx, cy).
+fn sword(img: &mut RgbaImage, fonts: &Fonts, score: i64, cx: f32, cy: f32) {
+    let (side, gap, size) = (56.0, 12.0, 31.0);
+    let name = crate::swords::name(score);
+    let left = cx - (side + gap + measure(&fonts.heavy, name, size)) / 2.0;
+    if let Ok(art) = image::load_from_memory(crate::swords::big(score)) {
+        // Shrunk with its colors weighted by opacity, or the see-through
+        // pixels round it would leave a dark rim.
+        let mut art = art.to_rgba32f();
+        for p in art.pixels_mut() {
+            let a = p.0[3];
+            p.0[..3].iter_mut().for_each(|c| *c *= a);
+        }
+        let art = image::imageops::resize(&art, px(side), px(side), FilterType::Lanczos3);
+        let (ox, oy) = ((left * SCALE).round() as i64, ((cy - side / 2.0) * SCALE).round() as i64);
+        for (x, y, p) in art.enumerate_pixels() {
+            let a = p.0[3].clamp(0.0, 1.0);
+            if a > 0.0 {
+                let color = [0, 1, 2].map(|i| (p.0[i] / a * 255.0).round().clamp(0.0, 255.0) as u8);
+                blend(img, ox + x as i64, oy + y as i64, color, a);
+            }
+        }
+    }
+    text(img, &fonts.heavy, name, left + side + gap, cy + size * 0.36, size, WHITE);
 }
 
 /// Puts a layer of boxes on the picture, then its reflection upside down in
@@ -1313,9 +1347,10 @@ mod tests {
     #[test]
     fn size_is_known_before_drawing() {
         let games: Vec<Game> = (0..30).map(|i| game(i, "Hades", 10 - i % 4, false)).collect();
-        for (hours_on, strip_on) in [(true, true), (true, false), (false, true), (false, false)] {
-            let img = render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "", hours_on, strip_on);
-            assert_eq!(ratio(&games, hours_on, strip_on), img.width() as f64 / img.height() as f64);
+        let (numbers, swords) = (RatingDisplay::OutOfTen, RatingDisplay::Swords);
+        for (display, hours_on, strip_on) in [(numbers, true, true), (numbers, false, false), (swords, true, false), (swords, false, true)] {
+            let img = render(&games, &HashMap::new(), display, "", hours_on, strip_on);
+            assert_eq!(ratio(&games, display, hours_on, strip_on), img.width() as f64 / img.height() as f64);
         }
     }
 
@@ -1364,7 +1399,7 @@ mod tests {
         let img = render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "Dec 22, 2026", true, false);
         assert_eq!(img.width(), px(WIDTH));
         // Header, a 10 shelf and a 9 shelf with one row each, footer.
-        let shelves = shelf_top(10) + shelf_top(9) + 2.0 * EDGE_H + box_height(10) + box_height(9);
+        let shelves = shelf_top(10) + shelf_top(9) + 2.0 * edge_height(RatingDisplay::OutOfTen) + box_height(10) + box_height(9);
         assert_eq!(img.height(), px(header_height() + shelves + footer_height()));
         assert!(to_png(&img).unwrap().starts_with(b"\x89PNG"));
     }
@@ -1372,7 +1407,7 @@ mod tests {
     #[test]
     fn few_games_still_get_a_full_shelf_each() {
         let games = vec![game(1, "A", 4, false), game(2, "B", 3, false), game(3, "C", 3, false)];
-        let shelves = layout(&games, false);
+        let shelves = layout(&games, RatingDisplay::OutOfTen, false);
         assert_eq!(shelves.iter().map(|s| s.score).collect::<Vec<_>>(), [4, 3]);
         assert!(shelves.iter().all(|s| s.rows.len() == 1));
     }
@@ -1382,7 +1417,7 @@ mod tests {
         let mut g = game(1, "Celeste", 7, false);
         g.cover_color = Some("#e04040".into());
         let img = render(std::slice::from_ref(&g), &HashMap::new(), RatingDisplay::OutOfTen, "", false, false);
-        let shelves = layout(std::slice::from_ref(&g), false);
+        let shelves = layout(std::slice::from_ref(&g), RatingDisplay::OutOfTen, false);
         // Find the box's red across a line through the middle of the box.
         let y = px(shelf_y(&shelves, 0) + shelf_top(7) + box_height(7) / 2.0);
         let red: Vec<u32> = (0..img.width()).filter(|&x| {
@@ -1397,7 +1432,7 @@ mod tests {
     #[test]
     fn a_crowded_shelf_turns_spines_out_then_adds_a_row() {
         let all: Vec<Game> = (0..60).map(|i| game(i, "Game", 6, false)).collect();
-        let crowd = |n: usize| layout(&all[..n], true).remove(0);
+        let crowd = |n: usize| layout(&all[..n], RatingDisplay::OutOfTen, true).remove(0);
         let few = crowd(5);
         assert_eq!(few.rows.len(), 1);
         assert!(few.rows[0].iter().all(|p| p.front));
@@ -1419,7 +1454,7 @@ mod tests {
         let mut g = game(1, "Persona", 10, false);
         g.hours = Some(118.0);
         g.cover_color = Some("#af101c".into());
-        let shelves = layout(std::slice::from_ref(&g), true);
+        let shelves = layout(std::slice::from_ref(&g), RatingDisplay::OutOfTen, true);
         let s = &shelves[0];
         let spine = s.rows[0][0].spine;
         let (x0, y0) = (px(PAD + (WIDTH - 2.0 * PAD - s.row_width(&s.rows[0])) / 2.0), px(shelf_y(&shelves, 0) + shelf_top(10)));
@@ -1439,7 +1474,7 @@ mod tests {
     fn hours_make_spines_thicker() {
         let mut long = game(1, "Persona", 8, false);
         long.hours = Some(100.0);
-        assert!(layout(std::slice::from_ref(&long), true)[0].rows[0][0].spine > layout(&[long], false)[0].rows[0][0].spine);
+        assert!(layout(std::slice::from_ref(&long), RatingDisplay::OutOfTen, true)[0].rows[0][0].spine > layout(&[long], RatingDisplay::OutOfTen, false)[0].rows[0][0].spine);
     }
 
     #[test]
