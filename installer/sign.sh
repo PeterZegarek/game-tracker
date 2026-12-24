@@ -24,6 +24,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # A key pasted on Windows can have other line endings, or miss the last one.
 printf '%s\n' "$UPDATE_KEY" | tr -d '\r' > "$work/key"
+if ! ssh-keygen -y -P "" -f "$work/key" > /dev/null 2>&1; then
+  echo "::error::UPDATE_KEY can't be read. It has to be the whole private key file, made without a passphrase."
+  exit 1
+fi
 
 printf '{"version":"%s","file":"%s","size":%s,"sha256":"%s"}' \
   "$version" "$file" "$(stat -c %s "$folder/$file")" "$(sha256sum "$folder/$file" | cut -d' ' -f1)" > "$folder/update.json"

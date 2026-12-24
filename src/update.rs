@@ -157,6 +157,11 @@ mod tests {
     const OTHER_USE: &str = include_str!("../assets/tests/update/other-use.sig");
 
     #[test]
+    fn the_built_in_key_can_be_read() {
+        assert!(PublicKey::from_openssh(PUBLIC_KEY.trim()).is_ok());
+    }
+
+    #[test]
     fn only_versions_that_are_newer_count() {
         assert!(newer("0.7.1", "0.7.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.0"));
         assert!(!newer("0.7.0", "0.7.0") && !newer("0.6.9", "0.7.0"));
