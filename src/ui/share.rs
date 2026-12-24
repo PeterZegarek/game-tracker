@@ -1,67 +1,63 @@
 //! "Share image": the rankings as a picture, ready to copy or save.
 
+use std::sync::Arc;
+
 use base64::Engine;
 use dioxus::prelude::*;
-use image::RgbaImage;
 
 use super::AppState;
-use crate::share::{self, DEFAULT_TITLE, Picture};
+use crate::share::{self, DEFAULT_TITLE, Packed};
 
-struct Rendered {
-    picture: Picture,
-    /// The Hours and Light strip switches it was drawn with.
-    look: (bool, bool),
-    /// The picture without its title, which the page shows as text on top.
-    preview: String,
+/// Which switches a picture was drawn with: (Hours, Light strip).
+type Look = (bool, bool);
+
+struct Drawn {
+    look: Look,
+    picture: Packed,
+    /// The preview as a data URL. Its title is shown as text on top.
+    src: String,
 }
 
 #[component]
 pub fn ShareImage() -> Element {
     let mut state = use_context::<AppState>();
-    let mut rendered = use_signal(|| None::<std::sync::Arc<Rendered>>);
+    let mut drawn = use_signal(Vec::<Arc<Drawn>>::new);
     let mut failed = use_signal(|| None::<String>);
-    // Starts from the app's Hours setting; changing it here only redraws the picture.
+    // Starts from the app's Hours setting; changing it here only changes the picture.
     let mut hours_on = use_signal(|| !state.config.peek().hide_hours);
     let mut title = use_signal(|| state.config.peek().share_title.clone());
-    // Memos, so saving a new title doesn't draw the whole picture again.
-    let strip_on = use_memo(move || state.config.read().share_light_strip);
-    let display = use_memo(move || state.rating_display());
-    let mut covers = use_signal(|| None::<std::sync::Arc<std::collections::HashMap<i64, RgbaImage>>>);
+    let strip_on = state.config.read().share_light_strip;
+    let look = (hours_on(), strip_on);
 
-    // Covers once when the dialog opens (cached on disk after the first time).
+    // Off the UI thread and one at a time: the picture you see first, then the
+    // other switch settings, so flipping a switch shows one that's ready.
     use_hook(move || {
-        let ranked = state.check(state.db().ranked()).unwrap_or_default();
-        let cache = crate::covers::cache_dir(&state.config.read().data_folder());
+        let ranked = Arc::new(state.check(state.db().ranked()).unwrap_or_default());
+        let cache = crate::covers::cache_dir(&state.config.peek().data_folder());
+        let display = state.config.peek().rating_display;
         spawn(async move {
-            covers.set(Some(std::sync::Arc::new(share::load_covers(&ranked, &cache).await)));
-        });
-    });
-
-    // The drawing, off the UI thread, again whenever a switch changes.
-    use_effect(move || {
-        let hours = hours_on();
-        let strip = strip_on();
-        let display = display();
-        let Some(loaded) = covers() else { return };
-        let ranked = state.check(state.db().ranked()).unwrap_or_default();
-        spawn(async move {
+            let covers = Arc::new(share::load_covers(&ranked, &cache).await);
             let date = chrono::Local::now().format("%b %-d, %Y").to_string();
-            let result = tokio::task::spawn_blocking(move || {
-                let picture = share::render(&ranked, &loaded, display, &date, hours, strip);
-                let png = share::to_png(&picture.image)?;
-                let preview = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
-                Ok::<_, String>(Rendered { picture, look: (hours, strip), preview })
-            })
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r);
-            // A switch changed while this was drawing: the newer picture wins.
-            if *hours_on.peek() != hours || *strip_on.peek() != strip {
-                return;
-            }
-            match result {
-                Ok(r) => rendered.set(Some(std::sync::Arc::new(r))),
-                Err(e) => failed.set(Some(e)),
+            loop {
+                let missing = |look: &Look| !drawn.peek().iter().any(|d| d.look == *look);
+                let now = (*hours_on.peek(), state.config.peek().share_light_strip);
+                let Some(look) = [now, (now.0, !now.1), (!now.0, now.1), (!now.0, !now.1)].into_iter().find(missing) else { break };
+                let (ranked, covers, date) = (ranked.clone(), covers.clone(), date.clone());
+                let result = tokio::task::spawn_blocking(move || {
+                    let picture = share::render(&ranked, &covers, display, &date, look.0, look.1).pack()?;
+                    let src = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&picture.preview));
+                    Ok::<_, String>(Drawn { look, picture, src })
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+                match result {
+                    Ok(d) => drawn.write().push(Arc::new(d)),
+                    Err(e) => {
+                        failed.set(Some(e));
+                        break;
+                    }
+                }
             }
         });
     });
@@ -78,16 +74,26 @@ pub fn ShareImage() -> Element {
         state.modal.set(None);
     };
 
+    // The picture for the switches as they are now, once it's drawn.
+    let ready = drawn.read().iter().find(|d| d.look == look).cloned();
+    // Until then the first one stays up.
+    let shown = ready.clone().or_else(|| drawn.read().first().cloned());
+
+    let to_copy = ready.clone();
     let copy = move |_| {
-        if let Some(r) = rendered()
-            && state.check(share::copy_to_clipboard(&r.picture.titled(&title.peek()))).is_some()
-        {
-            state.notify("Copied. Paste it anywhere.");
-        }
+        let Some(d) = to_copy.clone() else { return };
+        let words = title.peek().clone();
+        spawn(async move {
+            let image = tokio::task::spawn_blocking(move || d.picture.titled(&words)).await.map_err(|e| e.to_string()).and_then(|r| r);
+            if state.check(image.and_then(|image| share::copy_to_clipboard(&image))).is_some() {
+                state.notify("Copied. Paste it anywhere.");
+            }
+        });
     };
 
+    let to_save = ready.clone();
     let save = move |_| {
-        let Some(r) = rendered() else { return };
+        let Some(d) = to_save.clone() else { return };
         let words = title.peek().clone();
         let folder = state.config.read().data_folder().join("exports");
         spawn(async move {
@@ -105,7 +111,7 @@ pub fn ShareImage() -> Element {
             };
             let path = file.path().to_path_buf();
             let written = tokio::task::spawn_blocking(move || {
-                std::fs::write(path, share::to_png(&r.picture.titled(&words))?).map_err(|e| e.to_string())
+                std::fs::write(path, share::to_png(&d.picture.titled(&words)?)?).map_err(|e| e.to_string())
             })
             .await
             .map_err(|e| e.to_string())
@@ -116,9 +122,7 @@ pub fn ShareImage() -> Element {
         });
     };
 
-    // Off while a switch is being redrawn, so Copy never takes the old look.
-    let ready = rendered().is_some_and(|r| r.look == (hours_on(), strip_on()));
-    let strip_on = strip_on();
+    let ready = ready.is_some();
     // Two soft patches of light behind the page, in the colors of the best games.
     let glow = use_hook(move || {
         let ranked = state.check(state.db().ranked()).unwrap_or_default();
@@ -148,13 +152,19 @@ pub fn ShareImage() -> Element {
                 div {
                     class: "share-card",
                     // Its own width, so the title on it can be sized against it.
-                    style: rendered().map(|r| {
-                        let (w, h) = r.picture.image.dimensions();
-                        format!("width: min(760px, calc((100vh - 96px) * {:.5}))", w as f64 / h as f64)
-                    }),
-                    if let Some(r) = rendered() {
-                        img { src: "{r.preview}", alt: "Preview of the picture: your rankings as a cabinet" }
-                        {title_button(&r.picture, title)}
+                    style: shown.as_ref().map(|d| format!("width: min(760px, calc((100vh - 96px) * {:.5}))", d.picture.ratio)),
+                    if let Some(shown) = &shown {
+                        // All of them are on the page, so a switch shows its picture at once.
+                        for d in drawn() {
+                            img {
+                                key: "{d.look:?}",
+                                class: if d.look == shown.look { "" } else { "off" },
+                                src: "{d.src}",
+                                alt: "Preview of the picture: your rankings as a cabinet",
+                                "aria-hidden": if d.look == shown.look { "false" } else { "true" },
+                            }
+                        }
+                        {title_button(&shown.picture, title)}
                     } else if let Some(e) = failed() {
                         p { class: "soft", "Couldn't make the image: {e}" }
                     } else {
@@ -233,7 +243,7 @@ pub fn ShareImage() -> Element {
 
 /// The title on the preview: a button that jumps to the field. Its pencil and
 /// underline are only on the page, never on the picture itself.
-fn title_button(picture: &Picture, mut title: Signal<String>) -> Element {
+fn title_button(picture: &Packed, mut title: Signal<String>) -> Element {
     let (line, size) = picture.title_css(&title.read());
     rsx! {
         button {

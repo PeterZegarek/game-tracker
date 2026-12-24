@@ -113,8 +113,8 @@ pub fn AddGame() -> Element {
         if let Some(igdb_id) = game.igdb_id {
             let creds = state.credentials();
             spawn(async move {
-                if let Ok(Some(ttb)) = igdb::time_to_beat(&creds, igdb_id).await {
-                    state.check(state.db().set_time_to_beat(id, ttb.hastily, ttb.normally, ttb.completely));
+                if let Ok(ttb) = igdb::time_to_beat(&creds, igdb_id).await {
+                    state.check(state.db().set_time_to_beat(id, &ttb.unwrap_or_default()));
                     state.refresh();
                 }
             });
@@ -258,6 +258,7 @@ pub fn AddGame() -> Element {
                                                 spot: Spot { index: 0, front: true, flip: false },
                                                 kind: SpineHours::Mine,
                                                 margin: 0.0,
+                                                drag: false,
                                                 extra,
                                                 on_pick: move |_| {
                                                     if let Some(id) = owned {
@@ -386,6 +387,8 @@ fn blank_game() -> Game {
         ttb_hastily: None,
         ttb_normally: None,
         ttb_completely: None,
+        ttb_count: None,
+        my_estimate: None,
         created_at: String::new(),
         updated_at: String::new(),
         cover_color: None,

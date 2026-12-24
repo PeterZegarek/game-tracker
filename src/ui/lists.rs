@@ -47,9 +47,13 @@ pub fn ListsView() -> Element {
                 {
                     let games = state.check(db.by_status(status)).unwrap_or_default();
                     let mut info = count_text(games.len());
-                    let typical: f64 = games.iter().filter_map(|g| SpineHours::Typical.of(g)).sum();
+                    let times: Vec<f64> = games.iter().filter_map(|g| SpineHours::Typical.of(g)).collect();
+                    let typical: f64 = times.iter().sum();
                     if status == Status::Backlog && hours_on && typical > 0.0 {
                         info = format!("{info}, about {}", total_hours_text(typical));
+                        if times.len() < games.len() {
+                            info = format!("{info} for {} of them", times.len());
+                        }
                     }
                     let tags: Vec<(i64, String)> = games.iter().filter_map(tag_of).collect();
                     rsx! {

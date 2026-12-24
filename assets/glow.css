@@ -46,13 +46,16 @@ p { margin: 0; }
 .np-text h3 { margin: 3px 0 4px; }
 .np-meta { margin-bottom: 11px; }
 .np.up .np-game .k { transform: translateY(-12px); }
-.np.aim .slot, .np.aim .np-game .cv { box-shadow: 0 0 0 3px #fff; }
+.np[data-aim] .slot { box-shadow: 0 0 0 3px #fff; background: #ffffff14; }
+.np[data-aim]:not(:has(.slot)) { outline: 2px dashed #ffffff8c; outline-offset: 6px; border-radius: 14px; }
 .slot { height: 132px; width: 112px; border: 1.5px dashed #ffffff70; border-bottom: 0; border-radius: 3px 12px 0 0; padding: 12px; font-size: 15px; font-weight: 700; line-height: 1.3; display: flex; align-items: flex-end; }
 .slot:hover { background: #ffffff0d; }
 .tools { padding-bottom: 16px; justify-content: flex-end; margin-left: auto; }
 
 /* ---- The cabinet ---- */
 .cab { margin: 0 clamp(10px, 2.2vw, 32px); border-radius: clamp(32px, 5vw, 68px); background: linear-gradient(#232128, #1a181e 40%, #161419); box-shadow: inset 0 0 0 1.5px #ffffff38, inset 0 20px 50px #ffffff0d, 0 30px 60px #0008; overflow: clip; }
+/* The light from above belongs in the top shelf. Closed up, it would only tint its edge. */
+.cab:has(> .bare:first-child) { background: #1d1b22; box-shadow: inset 0 0 0 1.5px #ffffff38, 0 30px 60px #0008; }
 .bd { position: relative; }
 .stand { position: relative; }
 /* A halo of each box's color, the same distance out on every side. It ends at
@@ -63,14 +66,14 @@ p { margin: 0; }
 .gl i::before, .gl i::after { content: ""; position: absolute; inset: 6px; border-radius: 8px; }
 .gl i::before { box-shadow: 0 0 34px 10px currentColor; }
 .gl i::after { background: currentColor; opacity: .72; } /* as strong as the blur where it starts */
-.bd:hover .gl, .bd:focus-within .gl, .aim .gl { opacity: 1; }
+.bd:hover .gl, .bd:focus-within .gl, .aim .gl, [data-aim] .gl { opacity: 1; }
 .line { display: flex; align-items: flex-end; position: relative; transition: min-height .2s ease-out; -webkit-box-reflect: below 0 linear-gradient(transparent 88%, #0005); }
 .slab { position: relative; display: flex; align-items: center; flex-wrap: wrap; row-gap: 0; gap: 0 16px; min-height: 48px; color: #fff; font-size: 15px; font-weight: 500; box-shadow: inset 0 1.5px 0 var(--lip), inset 0 -1.5px 0 #ffffff24, 0 14px 22px #0007; }
 .slab > b { font-weight: 800; line-height: 1; min-width: 46px; font-variant-numeric: tabular-nums; }
 .slab .stars { display: inline-flex; gap: 2px; }
 .strip { height: 9px; position: relative; background: #ffffff14; box-shadow: inset 0 1.5px 0 #ffffff80, 0 10px 16px #0006; }
-.aim .slab { box-shadow: inset 0 2px 0 #fff, 0 14px 22px #0007; }
-.aim .strip { box-shadow: inset 0 2px 0 #fff, 0 10px 16px #0006; }
+.aim .slab, [data-aim] .slab { box-shadow: inset 0 2px 0 #fff, 0 14px 22px #0007; }
+.aim .strip, [data-aim] .strip { box-shadow: inset 0 2px 0 #fff, 0 10px 16px #0006; }
 .first { display: flex; align-items: center; gap: 18px; padding: 34px 0 30px; font-size: 17px; font-weight: 700; }
 
 /* ---- A box facing out ---- */
@@ -116,14 +119,18 @@ p { margin: 0; }
 .scrolling .pop.pop { animation: none; }
 
 /* ---- Dragging and states ---- */
-.held, .held:hover { opacity: .28; transform: none; }
+/* The box in hand, moved by drag.js. */
+.hand.hand { position: fixed; z-index: 70; margin: 0 !important; pointer-events: none; clip-path: none; transition: none; will-change: transform; }
+.hand .cv { box-shadow: 10px 16px 30px #000a; }
+.dragging, .dragging * { cursor: grabbing !important; }
+.only-drag { display: none; }
+.dragging .only-drag { display: block; }
 .want { opacity: .62; }
 .want:hover, .want:focus-visible { opacity: 1; }
 .up .k, .k.up { transform: translateY(-12px); }
 .k.up .cv { box-shadow: 0 0 0 3px #fff; }
 .rest { opacity: .62; }
 .rest:hover { opacity: 1; }
-.gap { flex: none; align-self: stretch; }
 .bar { flex: none; width: 3px; align-self: stretch; margin-right: 13px; background: #fff; border-radius: 2px; }
 
 /* ---- Full-page views over the cabinet ---- */
@@ -166,6 +173,10 @@ p { margin: 0; }
 .thoughts { font-size: 17px; line-height: 1.55; margin-bottom: 26px; max-width: 56ch; white-space: pre-wrap; }
 .game-col > .row:last-child { margin-top: 22px; }
 .typical { font-size: 15px; }
+.takes { gap: 10px 20px; align-items: flex-end; }
+.takes .f { flex: 0 0 210px; }
+.takes .credit-link { padding: 5px 0; font-size: 15px; margin-right: 10px; }
+.hltb { display: inline-block; font-size: 15px; margin: -10px 0 14px; }
 .swatch { width: 44px; height: 44px; border-radius: 22px; }
 
 /* ---- Finishing a game ---- */
@@ -255,6 +266,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .share-card { position: relative; container-type: inline-size; flex: 0 0 auto; max-width: min(100%, 760px); min-width: 300px; min-height: 300px; display: flex; align-items: center; justify-content: center; background: #0f0e11; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 1.5px #ffffff38, 0 30px 70px #000; }
 .share-card:not([style]) { width: 300px; }
 .share-card img { display: block; width: 100%; height: auto; }
+.share-card img.off { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 /* Sits exactly where the picture's title is drawn. */
 .share-title { position: absolute; left: 3.75cqw; top: 2.6cqw; height: 7cqw; padding: 0 1cqw; display: flex; align-items: center; gap: 1.4cqw; border-radius: 1.4cqw; font-weight: 900; line-height: 1; white-space: nowrap; transition: background .12s; }
 .share-title:hover, .share-ov:has(#share-title:focus) .share-title { background: #ffffff24; }

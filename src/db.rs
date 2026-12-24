@@ -3,6 +3,7 @@
 //! A new connection is opened for each operation. That keeps the code simple,
 //! and SQLite opens a local file in well under a millisecond.
 
+use crate::igdb::TimeToBeat;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -136,6 +137,10 @@ pub struct Game {
     pub ttb_hastily: Option<i64>,
     pub ttb_normally: Option<i64>,
     pub ttb_completely: Option<i64>,
+    /// How many people IGDB's times come from. None until asked.
+    pub ttb_count: Option<i64>,
+    /// Your own guess at how many hours it takes. Wins over IGDB's.
+    pub my_estimate: Option<f64>,
     pub created_at: String,
     pub updated_at: String,
     /// The box color, from the cover art (see `cover_color`). None until found.
@@ -228,11 +233,16 @@ const MIGRATIONS: &[&str] = &[
     );",
     // v3: the color picked from the cover art, as "#rrggbb". NULL until found.
     "ALTER TABLE games ADD COLUMN cover_color TEXT;",
+    // v4: how many people IGDB's times come from, and your own estimate in hours.
+    // backlog_pos now orders every list, so places left over from the backlog go.
+    "ALTER TABLE games ADD COLUMN ttb_count INTEGER;
+    ALTER TABLE games ADD COLUMN my_estimate REAL;
+    UPDATE games SET backlog_pos = NULL WHERE status <> 'backlog';",
 ];
 
 const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, owned_on, catalog_platforms, status,
     backlog_pos, rating, rank_in_score, hours, hours_category, thoughts, start_date, end_date,
-    completed_100, is_dlc, parent_id, ttb_hastily, ttb_normally, ttb_completely,
+    completed_100, is_dlc, parent_id, ttb_hastily, ttb_normally, ttb_completely, ttb_count, my_estimate,
     created_at, updated_at, cover_color FROM games";
 
 fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
@@ -261,6 +271,8 @@ fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
         ttb_hastily: row.get("ttb_hastily")?,
         ttb_normally: row.get("ttb_normally")?,
         ttb_completely: row.get("ttb_completely")?,
+        ttb_count: row.get("ttb_count")?,
+        my_estimate: row.get("my_estimate")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         cover_color: row.get("cover_color")?,
@@ -334,7 +346,8 @@ impl Db {
             Status::Finished => "rating IS NULL, rating DESC, rank_in_score, title COLLATE NOCASE",
             // Newest start first; games with no start date go last.
             Status::Playing => "start_date IS NULL, start_date DESC, id DESC",
-            _ => "updated_at DESC",
+            // The order you dragged them into, with newcomers in front.
+            _ => "backlog_pos IS NOT NULL, backlog_pos, updated_at DESC, id DESC",
         };
         self.query(
             &format!("{SELECT_GAME} WHERE status = ?1 ORDER BY {order}"),
@@ -402,10 +415,8 @@ impl Db {
 
         // Sort positions always come from the database, not from `game`: an
         // edit panel opened before a drag or Up/Down holds stale positions.
-        let mut backlog_pos = old.backlog_pos;
-        if game.status == Status::Backlog
-            && (old.status != Status::Backlog || backlog_pos.is_none())
-        {
+        let mut backlog_pos = old.backlog_pos.filter(|_| game.status == old.status);
+        if game.status == Status::Backlog && backlog_pos.is_none() {
             backlog_pos = Some(next_position(&conn, SortColumn::Backlog, None)?);
         }
 
@@ -429,6 +440,7 @@ impl Db {
                 rank_in_score = ?7, hours = ?8, hours_category = ?9, thoughts = ?10,
                 start_date = ?11, end_date = ?12, completed_100 = ?13, is_dlc = ?14,
                 parent_id = ?15, cover_color = COALESCE(?16, cover_color),
+                my_estimate = ?17,
                 updated_at = datetime('now')
              WHERE id = ?1",
             params![
@@ -448,26 +460,33 @@ impl Db {
                 game.is_dlc,
                 if game.is_dlc { game.parent_id } else { None },
                 game.cover_color,
+                game.my_estimate,
             ],
         )
         .map_err(err)?;
         Ok(())
     }
 
-    pub fn set_time_to_beat(
-        &self,
-        id: i64,
-        hastily: Option<i64>,
-        normally: Option<i64>,
-        completely: Option<i64>,
-    ) -> DbResult<()> {
+    /// Stores IGDB's times. No report at all counts as zero people, so it
+    /// isn't asked for again at every launch.
+    pub fn set_time_to_beat(&self, id: i64, ttb: &TimeToBeat) -> DbResult<()> {
         let conn = self.connect()?;
         conn.execute(
-            "UPDATE games SET ttb_hastily = ?2, ttb_normally = ?3, ttb_completely = ?4 WHERE id = ?1",
-            params![id, hastily, normally, completely],
+            "UPDATE games SET ttb_hastily = ?2, ttb_normally = ?3, ttb_completely = ?4, ttb_count = ?5 WHERE id = ?1",
+            params![id, ttb.hastily, ttb.normally, ttb.completely, ttb.count.unwrap_or(0)],
         )
         .map_err(err)?;
         Ok(())
+    }
+
+    /// Games saved before IGDB's number of reports was kept: (id, IGDB id).
+    pub fn missing_counts(&self) -> DbResult<Vec<(i64, i64)>> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT id, igdb_id FROM games WHERE igdb_id IS NOT NULL AND ttb_count IS NULL LIMIT 500")
+            .map_err(err)?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
     }
 
     /// Stores the color found in a game's cover. Leaves `updated_at` alone,
@@ -568,18 +587,18 @@ impl Db {
         self.reorder(SortColumn::RankInScore, &ids)
     }
 
-    /// Changes status by dropping a game on a shelf. In the backlog it lands
-    /// just before `before`, or at the end.
+    /// Changes status by dropping a game on a shelf. It lands just before
+    /// `before`, or at the end. Now playing sorts itself by start date.
     pub fn place_in_status(&self, id: i64, status: Status, before: Option<i64>) -> DbResult<()> {
         let game = self.get(id)?.ok_or("Game not found")?;
         if game.status != status {
             self.set_status(id, status)?;
         }
-        if status != Status::Backlog {
+        if matches!(status, Status::Playing | Status::Finished) {
             return Ok(());
         }
         let mut ids: Vec<i64> = self
-            .by_status(Status::Backlog)?
+            .by_status(status)?
             .into_iter()
             .filter(|g| g.id != id)
             .map(|g| g.id)
@@ -805,6 +824,46 @@ mod tests {
         db.restore_from(old.path(), &db.path().with_file_name("safety.sqlite")).unwrap();
         assert_eq!(db.all().unwrap()[0].title, "Old");
         assert!(db.my_platforms().unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_list_keeps_the_order_you_drag() {
+        let db = temp_db();
+        let ids: Vec<i64> = ["A", "B", "C"].iter().map(|t| add(&db, t, Status::Wishlist)).collect();
+        let order = |status| db.by_status(status).unwrap().iter().map(|g| g.id).collect::<Vec<_>>();
+        assert_eq!(order(Status::Wishlist), [ids[2], ids[1], ids[0]]);
+        db.place_in_status(ids[0], Status::Wishlist, Some(ids[2])).unwrap();
+        assert_eq!(order(Status::Wishlist), [ids[0], ids[2], ids[1]]);
+        // Editing one doesn't move it, and a new one goes in front.
+        db.update(&db.get(ids[1]).unwrap().unwrap()).unwrap();
+        let new = add(&db, "D", Status::Wishlist);
+        assert_eq!(order(Status::Wishlist), [new, ids[0], ids[2], ids[1]]);
+        // A place on one list means nothing on the next.
+        db.set_status(ids[0], Status::Backlog).unwrap();
+        db.set_status(ids[2], Status::Paused).unwrap();
+        assert_eq!(db.get(ids[2]).unwrap().unwrap().backlog_pos, None);
+        db.place_in_status(ids[1], Status::Backlog, Some(ids[0])).unwrap();
+        assert_eq!(order(Status::Backlog), [ids[1], ids[0]]);
+    }
+
+    #[test]
+    fn typical_times_need_enough_reports() {
+        let db = temp_db();
+        let id = add(&db, "Monster Hunter: World", Status::Backlog);
+        let hours = |db: &Db| crate::ui::typical_hours(&db.get(id).unwrap().unwrap());
+        let ttb = |count| TimeToBeat { normally: Some(198 * 3600), count, ..Default::default() };
+        db.set_time_to_beat(id, &ttb(Some(9))).unwrap();
+        assert_eq!(hours(&db), None);
+        db.set_time_to_beat(id, &ttb(Some(10))).unwrap();
+        assert_eq!(hours(&db), Some(198.0));
+        // Your own estimate wins either way.
+        let mut game = db.get(id).unwrap().unwrap();
+        game.my_estimate = Some(45.0);
+        db.update(&game).unwrap();
+        assert_eq!(hours(&db), Some(45.0));
+        db.set_time_to_beat(id, &TimeToBeat::default()).unwrap();
+        assert_eq!((hours(&db), db.get(id).unwrap().unwrap().ttb_count), (Some(45.0), Some(0)));
+        assert!(db.missing_counts().unwrap().is_empty());
     }
 
     #[test]

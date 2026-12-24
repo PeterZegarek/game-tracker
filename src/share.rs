@@ -258,35 +258,59 @@ const COUNT_GAP: f32 = 78.0;
 
 /// The finished drawing, all but the title, so a new title needs no redraw.
 pub struct Picture {
-    pub image: RgbaImage,
+    image: RgbaImage,
     /// How wide the title can get before it meets the game count.
     title_room: f32,
 }
 
-impl Picture {
-    /// The title as it fits: long ones get smaller, down to half size, then
-    /// end in "…". Returns the text and its size on the 1200-wide picture.
-    fn title_line(&self, title: &str) -> (String, f32) {
-        let title = if title.trim().is_empty() { DEFAULT_TITLE } else { title.trim() };
-        let heavy = Face::new(900.0);
-        let size = TITLE_SIZE * (self.title_room / measure(&heavy, title, TITLE_SIZE)).clamp(0.5, 1.0);
-        (fit(&heavy, title, size, self.title_room + 0.5), size)
-    }
+/// A picture packed as PNGs, to keep every version of it around cheaply.
+pub struct Packed {
+    full: Vec<u8>,
+    /// Half size, for the page.
+    pub preview: Vec<u8>,
+    /// Width over height.
+    pub ratio: f64,
+    title_room: f32,
+}
 
-    /// The title for the page to lay over the picture: its text, and its CSS
+impl Packed {
+    /// The title for the page to lay over the preview: its text, and its CSS
     /// size in hundredths of the picture's width.
     pub fn title_css(&self, title: &str) -> (String, f32) {
-        let (line, size) = self.title_line(title);
+        let (line, size) = title_line(title, self.title_room);
         // CSS sizes a font by its em, this drawing by the full height of its lines.
         let font = Face::new(900.0).main;
         let em = font.units_per_em().unwrap_or(1000.0) / font.height_unscaled();
         (line, size * em * 100.0 / WIDTH)
     }
 
+    /// The whole picture at full size, with its title.
+    pub fn titled(&self, title: &str) -> Result<RgbaImage, String> {
+        let image = image::load_from_memory(&self.full).map_err(|e| e.to_string())?.to_rgba8();
+        Ok(Picture { image, title_room: self.title_room }.titled(title))
+    }
+}
+
+/// The title as it fits `room`: long ones get smaller, down to half size, then
+/// end in "…". Returns the text and its size on the 1200-wide picture.
+fn title_line(title: &str, room: f32) -> (String, f32) {
+    let title = if title.trim().is_empty() { DEFAULT_TITLE } else { title.trim() };
+    let heavy = Face::new(900.0);
+    let size = TITLE_SIZE * (room / measure(&heavy, title, TITLE_SIZE)).clamp(0.5, 1.0);
+    (fit(&heavy, title, size, room + 0.5), size)
+}
+
+impl Picture {
+    pub fn pack(&self) -> Result<Packed, String> {
+        let (w, h) = self.image.dimensions();
+        let small = image::imageops::thumbnail(&self.image, w / 2, h / 2);
+        Ok(Packed { full: to_png(&self.image)?, preview: to_png(&small)?, ratio: w as f64 / h as f64, title_room: self.title_room })
+    }
+
     /// The whole picture, with its title.
-    pub fn titled(&self, title: &str) -> RgbaImage {
-        let mut img = self.image.clone();
-        let (line, size) = self.title_line(title);
+    pub fn titled(self, title: &str) -> RgbaImage {
+        let mut img = self.image;
+        let (line, size) = title_line(title, self.title_room);
         text(&mut img, &Face::new(900.0), &line, PAD + 12.0, TITLE_BASE, size, WHITE);
         img
     }
@@ -1257,22 +1281,23 @@ mod tests {
     fn titles_fit_beside_the_game_count() {
         let games = vec![game(1, "Celeste", 10, false), game(2, "Hades", 9, false)];
         let picture = super::render(&games, &HashMap::new(), RatingDisplay::OutOfTen, "", true, false);
-        assert_eq!(picture.titled("  ").as_raw(), picture.titled(DEFAULT_TITLE).as_raw());
-        assert_eq!(picture.title_line(" Hall of fame "), ("Hall of fame".to_string(), TITLE_SIZE));
+        let (packed, room) = (picture.pack().unwrap(), picture.title_room);
+        assert_eq!(packed.titled("  ").unwrap(), packed.titled(DEFAULT_TITLE).unwrap());
+        assert_eq!(title_line(" Hall of fame ", room), ("Hall of fame".to_string(), TITLE_SIZE));
         let heavy = Face::new(900.0);
         for title in ["The games I will never stop talking on".to_string(), "W".repeat(40)] {
-            let (line, size) = picture.title_line(&title);
+            let (line, size) = title_line(&title, room);
             assert!((TITLE_SIZE * 0.5..TITLE_SIZE).contains(&size));
-            assert!(measure(&heavy, &line, size) <= picture.title_room + 1.0);
+            assert!(measure(&heavy, &line, size) <= room + 1.0);
             // Nothing right of its room changes, where the game count is.
-            let (img, right) = (picture.titled(&title), px(PAD + 12.0 + picture.title_room) + 4);
+            let (img, right) = (packed.titled(&title).unwrap(), px(PAD + 12.0 + room) + 4);
             for y in 0..px(header_height()) {
                 for x in right..img.width() {
                     assert_eq!(img.get_pixel(x, y), picture.image.get_pixel(x, y));
                 }
             }
         }
-        assert!(picture.title_line(&"W".repeat(80)).0.ends_with('…'));
+        assert!(title_line(&"W".repeat(80), room).0.ends_with('…'));
     }
 
     fn game(id: i64, title: &str, rating: i64, completed: bool) -> Game {
@@ -1299,6 +1324,8 @@ mod tests {
             ttb_hastily: None,
             ttb_normally: None,
             ttb_completely: None,
+            ttb_count: None,
+            my_estimate: None,
             created_at: String::new(),
             updated_at: String::new(),
             cover_color: None,

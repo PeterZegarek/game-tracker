@@ -60,6 +60,8 @@ struct CsvRow<'a> {
     typical_hours_rushed: Option<f64>,
     typical_hours_normal: Option<f64>,
     typical_hours_completionist: Option<f64>,
+    typical_hours_reports: Option<i64>,
+    my_estimate_hours: Option<f64>,
     thoughts: &'a str,
 }
 
@@ -101,6 +103,8 @@ pub fn export_csv(db: &Db, data_folder: &Path) -> Result<PathBuf, String> {
                 typical_hours_rushed: hours(g.ttb_hastily),
                 typical_hours_normal: hours(g.ttb_normally),
                 typical_hours_completionist: hours(g.ttb_completely),
+                typical_hours_reports: g.ttb_count,
+                my_estimate_hours: g.my_estimate,
                 thoughts: &g.thoughts,
             })
             .map_err(|e| e.to_string())?;

@@ -177,7 +177,7 @@ pub fn SettingsView() -> Element {
                         div {
                             class: "slab sample-edge",
                             style: "background: linear-gradient({sample_color}38, {sample_color}14), #ffffff17; --lip: #ffffff80",
-                            b { style: if stars { "font-size: 32px; min-width: 132px" } else { "font-size: 32px" }, {score_label(7, config.rating_display)} }
+                            b { style: if stars { "font-size: 32px; min-width: 132px" } else { "font-size: 32px; min-width: 46px" }, {score_label(7, config.rating_display)} }
                             span { "{sample_info}" }
                         }
                     }

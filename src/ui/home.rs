@@ -23,7 +23,6 @@ pub fn HomeView() -> Element {
     let display = state.rating_display();
     let hours_on = !state.config.read().hide_hours;
     let sizes = Sizes::new((state.case_width)());
-    let dragging = (state.dragging)().is_some();
 
     let shown = |g: &Game| filter().is_none_or(|id| g.owned_on.contains(&id));
     let rated_any = !ranked.is_empty();
@@ -114,20 +113,18 @@ pub fn HomeView() -> Element {
                     }
                 }
             }
-            if !unrated.is_empty() || dragging {
-                Shelf {
-                    shelf: ShelfKey::Unrated,
-                    info: count_text(unrated.len()),
-                    games: unrated,
-                    base_height: 140.0,
-                    sizes,
-                    label: rsx! { "Not rated" },
-                    small_label: true,
-                    hint: "Drag one up to a shelf to score it".to_string(),
-                    kind: SpineHours::Mine,
-                    hours_on,
-                    on_drop: move |drop| place(None, drop),
-                }
+            Shelf {
+                shelf: ShelfKey::Unrated,
+                info: count_text(unrated.len()),
+                games: unrated,
+                base_height: 140.0,
+                sizes,
+                label: rsx! { "Not rated" },
+                small_label: true,
+                hint: "Drag one up to a shelf to score it".to_string(),
+                kind: SpineHours::Mine,
+                hours_on,
+                on_drop: move |drop| place(None, drop),
             }
         }
         p { class: "soft credit",

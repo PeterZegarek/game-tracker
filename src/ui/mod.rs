@@ -65,6 +65,18 @@ document.addEventListener('scroll', () => {
 /// The box flying between its shelf and its page.
 const FLIGHT_JS: &str = include_str!("../../assets/flight.js");
 
+/// Dragging boxes. Sends (game, shelf, the game it goes before) for each drop.
+const DRAG_JS: &str = include_str!("../../assets/drag.js");
+
+/// Opens a game's search results on HowLongToBeat.
+pub fn open_how_long_to_beat(title: &str) {
+    let query: String = title.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    open_in_browser(&format!("https://howlongtobeat.com/?q={query}"));
+}
+
+#[cfg(test)]
+pub use cabinet::typical_hours;
+
 /// Opens a web address in the normal browser, never in the app window.
 pub fn open_in_browser(url: &str) {
     let result = if cfg!(target_os = "windows") {
@@ -101,12 +113,8 @@ pub struct AppState {
     pub modal: Signal<Option<Modal>>,
     /// The game open in the side panel.
     pub selected: Signal<Option<i64>>,
-    /// The game being dragged, if any.
-    pub dragging: Signal<Option<i64>>,
-    /// Hours on the dragged box's spine, to size the gap it would fill.
-    pub drag_hours: Signal<Option<f64>>,
-    /// Where the dragged game would land.
-    pub drop_at: Signal<Option<cabinet::DropAt>>,
+    /// A game that was just dropped, until its shelf takes it.
+    pub dropped: Signal<Option<cabinet::Dropped>>,
     /// The cabinet's measured width.
     pub case_width: Signal<f64>,
     /// Bumped after every write so views reload from the database.
@@ -192,6 +200,27 @@ impl AppState {
         });
     }
 
+    /// Asks IGDB once how many people its saved times come from, so games
+    /// added before that was kept lose the unreliable ones.
+    pub fn fill_reports(self) {
+        let creds = self.credentials();
+        let db = self.db();
+        let games = db.missing_counts().unwrap_or_default();
+        if games.is_empty() || creds.client_id.is_empty() || creds.client_secret.is_empty() {
+            return;
+        }
+        spawn(async move {
+            let ids: Vec<i64> = games.iter().map(|(_, igdb_id)| *igdb_id).collect();
+            // Offline or a bad key: tried again at the next launch.
+            let Ok(found) = crate::igdb::times_to_beat(&creds, &ids).await else { return };
+            for (id, igdb_id) in games {
+                let ttb = found.iter().find(|(g, _)| *g == igdb_id).map(|(_, t)| *t).unwrap_or_default();
+                let _ = db.set_time_to_beat(id, &ttb);
+            }
+            self.refresh();
+        });
+    }
+
     pub fn rating_display(&self) -> RatingDisplay {
         self.config.read().rating_display
     }
@@ -273,9 +302,7 @@ pub fn App() -> Element {
         view: Signal::new(View::Rankings),
         modal: Signal::new(None),
         selected: Signal::new(None),
-        dragging: Signal::new(None),
-        drag_hours: Signal::new(None),
-        drop_at: Signal::new(None),
+        dropped: Signal::new(None),
         case_width: Signal::new(1376.0),
         revision: Signal::new(0),
         toast: Signal::new(None),
@@ -313,12 +340,19 @@ pub fn App() -> Element {
             state.modal.set(Some(Modal::Platforms));
         }
         state.fill_colors();
+        state.fill_reports();
         // The big box on a game's page turns with the mouse. Done in the page
         // so mouse moves don't go through Rust.
         document::eval(TILT_JS);
         document::eval(ESCAPE_JS);
         document::eval(SCROLL_JS);
         document::eval(FLIGHT_JS);
+        let mut drops = document::eval(DRAG_JS);
+        spawn(async move {
+            while let Ok((id, shelf, before)) = drops.recv::<(i64, String, Option<i64>)>().await {
+                state.dropped.set(Some(cabinet::Dropped { id, shelf, before }));
+            }
+        });
     });
 
     let view = (state.view)();

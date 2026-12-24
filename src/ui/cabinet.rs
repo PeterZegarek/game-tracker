@@ -92,9 +92,19 @@ pub fn count_text(n: usize) -> String {
     }
 }
 
-/// Typical time to beat in hours.
+/// Fewest people whose times make a believable average. With less, one odd
+/// report can put a 45 hour game at 198.
+pub const ENOUGH_REPORTS: i64 = 10;
+
+/// IGDB's time to beat in hours, when enough people reported one. Games whose
+/// number of reports isn't known yet keep theirs until it is.
+pub fn reported_hours(game: &Game) -> Option<f64> {
+    game.ttb_normally.filter(|_| game.ttb_count.is_none_or(|n| n >= ENOUGH_REPORTS)).map(|s| s as f64 / 3600.0)
+}
+
+/// How long a game takes: your own estimate, else IGDB's.
 pub fn typical_hours(game: &Game) -> Option<f64> {
-    game.ttb_normally.map(|s| s as f64 / 3600.0)
+    game.my_estimate.filter(|h| *h > 0.0).or_else(|| reported_hours(game))
 }
 
 /// What a spine says: your hours on Rankings, typical time elsewhere.
@@ -160,12 +170,35 @@ pub enum ShelfKey {
     Finishing,
 }
 
-/// Where a dragged game would land: on `shelf`, before the `n`-th of the
-/// other games there.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DropAt {
-    pub shelf: ShelfKey,
-    pub n: usize,
+impl ShelfKey {
+    /// The shelf's name for drag.js.
+    pub fn drop_name(self) -> String {
+        match self {
+            ShelfKey::Score(s) => format!("score-{s}"),
+            ShelfKey::Unrated => "unrated".to_string(),
+            ShelfKey::Status(s) => format!("status-{s}"),
+            ShelfKey::Playing => "playing".to_string(),
+            ShelfKey::Finishing => "finishing".to_string(),
+        }
+    }
+}
+
+/// A game just dropped by drag.js: on `shelf`, before the game `before`, or last.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dropped {
+    pub id: i64,
+    pub shelf: String,
+    pub before: Option<i64>,
+}
+
+/// Calls `on_drop` when a game lands on `shelf`.
+fn use_drop(shelf: ShelfKey, mut on_drop: impl FnMut((i64, Option<i64>)) + 'static) {
+    let mut state = use_context::<AppState>();
+    use_effect(move || {
+        let Some(drop) = (state.dropped)().filter(|d| d.shelf == shelf.drop_name()) else { return };
+        state.dropped.set(None);
+        on_drop((drop.id, drop.before));
+    });
 }
 
 /// One game's box. Faces out, or turns spine out when `spot.front` is false.
@@ -185,9 +218,8 @@ pub fn GameBox(
     extra: Option<String>,
     /// Gap after the box.
     margin: f64,
-    /// Where this box sits among the other games on its shelf, for dropping
-    /// before or after it. None makes the box not draggable.
-    slot: Option<(ShelfKey, usize)>,
+    /// Whether the box can be dragged (drag.js).
+    drag: bool,
     /// Replaces opening the game page on click.
     on_pick: Option<EventHandler<i64>>,
 ) -> Element {
@@ -198,13 +230,8 @@ pub fn GameBox(
     let (spine_bg, ink) = cover_color::spine(&color);
     let cover_w = shelf::cover_width(height);
     let label = spoken_name(&game, display, hours, kind);
-    let held = (state.dragging)() == Some(id);
-    let draggable = slot.is_some();
 
     let mut class = if spot.front { "k".to_string() } else { "sd".to_string() };
-    if held {
-        class.push_str(" held");
-    }
     if want.unwrap_or(false) {
         class.push_str(" want");
     }
@@ -224,25 +251,10 @@ pub fn GameBox(
         }
     };
 
-    let on_dragover = move |e: DragEvent| {
-        let Some((shelf, n)) = slot else { return };
-        e.prevent_default();
-        e.stop_propagation();
-        if (state.dragging)().is_none() || (state.dragging)() == Some(id) {
-            return;
-        }
-        // Left half means before this box, right half after it.
-        let x = e.element_coordinates().x;
-        let at = DropAt { shelf, n: if x < width / 2.0 { n } else { n + 1 } };
-        if *state.drop_at.peek() != Some(at) {
-            state.drop_at.set(Some(at));
-        }
-    };
-
     let common_class = class.clone();
     let body = if spot.front {
         let spine = shelf::spine_width(hours);
-        let number = (spine * 0.56).clamp(14.0, 26.0);
+        let number = (spine * 0.55).clamp(16.0, 20.0);
         let text = hours.map(|h| kind.text(h)).unwrap_or_default();
         rsx! {
             span { class: "sp", style: "width: {spine}px; background-color: {spine_bg}; color: {ink}",
@@ -289,33 +301,16 @@ pub fn GameBox(
             style,
             "aria-label": "{label}",
             title: if spot.front && game.cover_url.is_some() { None } else { Some(game.title.clone()) },
-            draggable: if draggable { "true" } else { "false" },
+            draggable: "false",
             "data-box": "{id}",
+            "data-drag": if drag { Some("") } else { None },
             onclick: move |_| match on_pick {
                 Some(pick) => pick.call(id),
                 None => state.selected.set(Some(id)),
             },
-            ondragstart: move |e: DragEvent| {
-                // Some webviews only start a drag when data is attached.
-                let _ = e.data_transfer().set_data("text/plain", &id.to_string());
-                state.dragging.set(Some(id));
-                state.drag_hours.set(hours);
-            },
-            ondragend: move |_| {
-                state.dragging.set(None);
-                state.drop_at.set(None);
-            },
-            ondragover: on_dragover,
             {body}
         }
     }
-}
-
-/// One spot in a shelf's row: a game, or the gap a dragged game would fill.
-#[derive(Debug, Clone, PartialEq)]
-enum Place {
-    Game(usize),
-    Gap,
 }
 
 /// A shelf: one or more rows of boxes, then the edge with the score.
@@ -350,44 +345,18 @@ pub fn Shelf(
     line_style: Option<String>,
     on_drop: EventHandler<(i64, Option<i64>)>,
 ) -> Element {
-    let mut state = use_context::<AppState>();
-    let dragging = (state.dragging)();
-    let target = (state.drop_at)().filter(|d| d.shelf == shelf && dragging.is_some());
+    let state = use_context::<AppState>();
+    use_drop(shelf, move |drop| on_drop.call(drop));
     let height = sizes.height(base_height);
-    let ids: Vec<i64> = games.iter().map(|g| g.id).collect();
-
-    // Games in order, with the gap opened where the dragged one would land.
-    let mut places: Vec<Place> = Vec::new();
-    let mut others = 0;
-    for (i, g) in games.iter().enumerate() {
-        if target.is_some_and(|t| t.n == others) && Some(g.id) != dragging {
-            places.push(Place::Gap);
-        }
-        places.push(Place::Game(i));
-        if Some(g.id) != dragging {
-            others += 1;
-        }
-    }
-    if target.is_some_and(|t| t.n >= others) {
-        places.push(Place::Gap);
-    }
-    let drag_hours = *state.drag_hours.peek();
     let hours_of = |g: &Game| if hours_on { kind.of(g) } else { None };
-    let items: Vec<Item> = places
-        .iter()
-        .map(|p| match p {
-            Place::Game(i) => Item { hours: hours_of(&games[*i]), keep_front: placing == Some(games[*i].id) },
-            Place::Gap => Item { hours: drag_hours, keep_front: true },
-        })
-        .collect();
+    let items: Vec<Item> = games.iter().map(|g| Item { hours: hours_of(g), keep_front: placing == Some(g.id) }).collect();
     let rows = shelf::pack(&items, height, sizes.room, sizes.gap);
     let row_count = rows.len();
-    let open = !games.is_empty() || target.is_some();
+    let open = !games.is_empty();
     let top = if open { if base_height > 180.0 { 34 } else { 28 } } else { 0 };
-    let min = if !open && dragging.is_some() { 96 } else { 0 };
     let right = (sizes.pad - sizes.gap).max(0.0);
     let color = games.first().map(color_of).unwrap_or_else(|| NEUTRAL.to_string());
-    let lip = if bright.unwrap_or(false) { "b0" } else if open { "80" } else { "38" };
+    let lip = if bright.unwrap_or(false) && open { "b0" } else if open { "80" } else { "38" };
     let (a, b, base) = if open { ("38", "14", "17") } else { ("10", "08", "0c") };
     let slab = format!(
         "padding: 0 {}px; --lip: #ffffff{lip}; background: linear-gradient({color}{a}, {color}{b}), #ffffff{base}",
@@ -395,20 +364,7 @@ pub fn Shelf(
     );
     let label_size = if small_label.unwrap_or(false) { 22 } else { 32 };
     let stars = state.rating_display() == RatingDisplay::Stars && matches!(shelf, ShelfKey::Score(_));
-    let label_style = if stars { format!("font-size: {label_size}px; min-width: 132px") } else { format!("font-size: {label_size}px") };
-
-    // Which other-game number each game has, for drop targets.
-    let mut slot_of = vec![0usize; games.len()];
-    let mut n = 0;
-    for (i, g) in games.iter().enumerate() {
-        slot_of[i] = n;
-        if Some(g.id) != dragging {
-            n += 1;
-        }
-    }
-    let before_of = move |n: usize| -> Option<i64> {
-        ids.iter().copied().filter(|id| Some(*id) != (state.dragging)()).nth(n)
-    };
+    let label_style = if stars { format!("font-size: {label_size}px; min-width: 132px") } else { format!("font-size: {label_size}px; min-width: 46px") };
 
     let name = match shelf {
         ShelfKey::Score(s) => format!("Rated {s}"),
@@ -424,52 +380,37 @@ pub fn Shelf(
         let mut x = sizes.pad;
         let mut lights = Vec::new();
         for spot in row {
-            let (box_w, gap, color) = match &places[spot.index] {
-                Place::Game(i) => {
-                    let h = items[spot.index].hours;
-                    let (w, gap) = if spot.front {
-                        (shelf::spine_width(h) + shelf::cover_width(height), sizes.gap)
-                    } else {
-                        (shelf::side_width(h), shelf::SIDE_GAP)
-                    };
-                    (w, gap, Some(color_of(&games[*i])))
-                }
-                Place::Gap => (shelf::spine_width(drag_hours) + shelf::cover_width(height), sizes.gap, None),
+            let h = items[spot.index].hours;
+            let (box_w, gap) = if spot.front {
+                (shelf::spine_width(h) + shelf::cover_width(height), sizes.gap)
+            } else {
+                (shelf::side_width(h), shelf::SIDE_GAP)
             };
-            if let Some(color) = color {
-                lights.push((x, box_w, color));
-            }
+            lights.push((x, box_w, color_of(&games[spot.index])));
             x += box_w + gap;
         }
         boards.push((r, lights, row.clone()));
     }
 
-    let drop = move |e: DragEvent| {
-        e.prevent_default();
-        let Some(dragged) = (state.dragging)() else { return };
-        let at = (*state.drop_at.peek()).filter(|d| d.shelf == shelf);
-        let before = at.and_then(|d| before_of(d.n));
-        state.dragging.set(None);
-        state.drop_at.set(None);
-        on_drop.call((dragged, before));
-    };
+    let mut class = String::new();
+    if !open {
+        class.push_str("bare");
+    }
+    if aim.unwrap_or(false) {
+        class.push_str(" aim");
+    }
+    // The Not rated shelf only shows up empty to drop a game on.
+    if !open && shelf == ShelfKey::Unrated {
+        class.push_str(" only-drag");
+    }
 
     rsx! {
         section {
-            class: if target.is_some() || aim.unwrap_or(false) { "aim" } else { "" },
+            class,
+            "data-drop": shelf.drop_name(),
             "aria-label": "{name}",
             // Where flight.js lands a finished game.
             "data-ranked": if matches!(shelf, ShelfKey::Score(_) | ShelfKey::Unrated) { Some("") } else { None },
-            ondragover: move |e: DragEvent| {
-                if (state.dragging)().is_none() {
-                    return;
-                }
-                e.prevent_default();
-                if state.drop_at.peek().is_none_or(|d| d.shelf != shelf) {
-                    state.drop_at.set(Some(DropAt { shelf, n: usize::MAX }));
-                }
-            },
-            ondrop: drop,
             for (r, lights, row) in boards {
                 div { key: "{r}", class: "bd",
                     div { class: "stand",
@@ -480,45 +421,34 @@ pub fn Shelf(
                         }
                         div {
                             class: "line",
-                            style: line_style.clone().unwrap_or_else(|| format!("padding: {top}px {right}px 0 {}px; min-height: {min}px", sizes.pad)),
-                            if r == 0 && games.is_empty() && target.is_none() {
+                            style: line_style.clone().unwrap_or_else(|| format!("padding: {top}px {right}px 0 {}px", sizes.pad)),
+                            if r == 0 && games.is_empty() {
                                 if let Some(empty) = &empty {
                                     {empty}
                                 }
                             }
                             for spot in row {
-                                match &places[spot.index] {
-                                    Place::Gap => {
-                                        let w = shelf::spine_width(drag_hours) + shelf::cover_width(height);
-                                        rsx! {
-                                            div {
-                                                key: "gap-{r}",
-                                                class: "gap",
-                                                style: "width: {w}px; height: {height}px; margin-right: {sizes.gap}px",
-                                                ondragover: move |e: DragEvent| e.prevent_default(),
-                                            }
-                                        }
-                                    }
-                                    Place::Game(i) => {
-                                        let g = games[*i].clone();
-                                        let tag = tags.as_ref().and_then(|t| t.iter().find(|(id, _)| *id == g.id).map(|(_, name)| name.clone()));
-                                        let margin = if spot.front { sizes.gap } else { shelf::SIDE_GAP };
-                                        let extra = placing.map(|p| if p == g.id { "up".to_string() } else { "rest".to_string() });
-                                        rsx! {
-                                            GameBox {
-                                                key: "{g.id}",
-                                                extra,
-                                                on_pick,
-                                                hours: items[spot.index].hours,
-                                                game: g,
-                                                height,
-                                                spot,
-                                                kind,
-                                                tag,
-                                                want,
-                                                margin,
-                                                slot: Some((shelf, slot_of[*i])),
-                                            }
+                                {
+                                    let g = games[spot.index].clone();
+                                    let tag = tags.as_ref().and_then(|t| t.iter().find(|(id, _)| *id == g.id).map(|(_, name)| name.clone()));
+                                    let margin = if spot.front { sizes.gap } else { shelf::SIDE_GAP };
+                                    let extra = placing.map(|p| if p == g.id { "up".to_string() } else { "rest".to_string() });
+                                    // While finishing, only the game being placed moves.
+                                    let drag = shelf != ShelfKey::Finishing || placing == Some(g.id);
+                                    rsx! {
+                                        GameBox {
+                                            key: "{g.id}",
+                                            extra,
+                                            on_pick,
+                                            hours: items[spot.index].hours,
+                                            game: g,
+                                            height,
+                                            spot,
+                                            kind,
+                                            tag,
+                                            want,
+                                            margin,
+                                            drag,
                                         }
                                     }
                                 }
@@ -603,7 +533,6 @@ pub fn NowPlaying(
     let platforms = state.platforms();
     let hours_on = !state.config.read().hide_hours;
     let height = sizes.playing_height();
-    let aim = accepts_drop && (state.drop_at)().is_some_and(|d| d.shelf == ShelfKey::Playing) && (state.dragging)().is_some();
     let has_backlog = state.db().by_status(Status::Backlog).is_ok_and(|b| !b.is_empty());
     let few = games.len() < 3 && has_backlog;
     let many = games.len() >= 2;
@@ -611,34 +540,14 @@ pub fn NowPlaying(
     let mut inner = use_signal(|| playing_width(*state.case_width.peek()));
     let n = games.len();
     let (gap, room, detail) = playing_detail(n, *inner.read(), height, few);
-    let mut class = if many { "np np-many".to_string() } else { "np".to_string() };
-    if aim {
-        class.push_str(" aim");
-    }
+    let class = if many { "np np-many" } else { "np" };
 
-    let ondragover = move |e: DragEvent| {
-        if !accepts_drop || (state.dragging)().is_none() {
-            return;
-        }
-        e.prevent_default();
-        if *state.drop_at.peek() != Some(DropAt { shelf: ShelfKey::Playing, n: 0 }) {
-            state.drop_at.set(Some(DropAt { shelf: ShelfKey::Playing, n: 0 }));
-        }
-    };
-    let ondrop = move |e: DragEvent| {
-        if !accepts_drop {
-            return;
-        }
-        e.prevent_default();
-        let dragged = (state.dragging)();
-        state.dragging.set(None);
-        state.drop_at.set(None);
-        if let Some(id) = dragged {
-            let title = state.db().get(id).ok().flatten().map(|g| g.title).unwrap_or_default();
-            state.write(state.db().place_in_status(id, Status::Playing, None));
-            state.notify(format!("Now playing {title}"));
-        }
-    };
+    use_drop(ShelfKey::Playing, move |(id, _)| {
+        let title = state.db().get(id).ok().flatten().map(|g| g.title).unwrap_or_default();
+        state.write(state.db().place_in_status(id, Status::Playing, None));
+        state.notify(format!("Now playing {title}"));
+    });
+    let drop_name = accepts_drop.then(|| ShelfKey::Playing.drop_name());
     let pause = move |id: i64| {
         state.write(state.db().set_status(id, Status::Paused));
         state.notify(PAUSED_TEXT);
@@ -664,7 +573,7 @@ pub fn NowPlaying(
     // One game: exactly as before.
     if !many {
         return rsx! {
-            section { class, "aria-label": "Now playing", ondragover, ondrop,
+            section { class, "aria-label": "Now playing", "data-drop": drop_name,
                 for game in games {
                     {
                         let id = game.id;
@@ -679,7 +588,7 @@ pub fn NowPlaying(
                                     hours,
                                     kind: SpineHours::Typical,
                                     margin: 10.0,
-                                    slot: Some((ShelfKey::Playing, 0)),
+                                    drag: true,
                                 }
                                 div { class: "np-text",
                                     div { class: "soft", "Now playing" }
@@ -721,8 +630,7 @@ pub fn NowPlaying(
         section {
             class,
             "aria-label": "Now playing",
-            ondragover,
-            ondrop,
+            "data-drop": drop_name,
             div { class: "np-head",
                 h2 { "Now playing" }
                 if n >= 5 {
@@ -758,7 +666,7 @@ pub fn NowPlaying(
                                             hours,
                                             kind: SpineHours::Typical,
                                             margin,
-                                            slot: Some((ShelfKey::Playing, spot.index)),
+                                            drag: true,
                                         }
                                     }
                                 }
@@ -784,7 +692,7 @@ pub fn NowPlaying(
                                             hours,
                                             kind: SpineHours::Typical,
                                             margin: 10.0,
-                                            slot: Some((ShelfKey::Playing, 0)),
+                                            drag: true,
                                         }
                                         div { class: "np-text",
                                             if detail == Detail::Full {

@@ -29,14 +29,20 @@ pub fn cover_width(height: f64) -> f64 {
     (height * 0.75).round()
 }
 
+/// Doublings away from a 33 hour game, so the longest games stand out from
+/// that common size without getting huge.
+fn growth(hours: f64) -> f64 {
+    (hours.max(1.0) / 33.0).log2()
+}
+
 /// Spine beside a cover that faces out: thicker for longer games.
 pub fn spine_width(hours: Option<f64>) -> f64 {
-    hours.map_or(13.0, |h| (20.0 + h.min(120.0) * 0.32).round())
+    hours.map_or(13.0, |h| (31.0 + growth(h) * 3.4).clamp(23.0, 40.0).round())
 }
 
 /// Whole box when turned spine out. Wide enough to read its name.
 pub fn side_width(hours: Option<f64>) -> f64 {
-    hours.map_or(34.0, |h| (36.0 + h.min(120.0) * 0.22).round())
+    hours.map_or(34.0, |h| (43.0 + growth(h) * 2.8).clamp(37.0, 51.0).round())
 }
 
 /// `width` is the case's inner width plus one `gap`, because every box
@@ -83,11 +89,18 @@ mod tests {
         assert_eq!(at(0), [(0, 0)]);
         assert_eq!(at(6), [(6, 0)]);
         assert_eq!(at(7), [(6, 1)]);
-        assert_eq!(at(19), [(3, 16)]);
+        assert_eq!(at(18), [(3, 15)]);
         // One more opens a second row, and the best games face out again.
-        let two = at(20);
+        let two = at(19);
         assert_eq!(two.len(), 2);
         assert!(two[0].0 + two[1].0 > 3);
+    }
+
+    #[test]
+    fn spines_grow_gently_with_hours() {
+        let widths = [2.0, 15.0, 33.0, 60.0, 97.0, 115.0, 198.0, 900.0].map(|h| spine_width(Some(h)));
+        assert_eq!(widths, [23.0, 27.0, 31.0, 34.0, 36.0, 37.0, 40.0, 40.0]);
+        assert_eq!((spine_width(None), side_width(None)), (13.0, 34.0));
     }
 
     #[test]

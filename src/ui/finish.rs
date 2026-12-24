@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 
-use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, score_label, typical_hours};
+use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, reported_hours, score_label};
 use super::detail::{BigBox, close_game};
 use super::{AppState, format_rating, today};
 use crate::config::RatingDisplay;
@@ -100,7 +100,7 @@ pub fn FinishGame(id: i64) -> Element {
         });
     };
 
-    let typical = typical_hours(&game).map(|h| format!("Most people take about {}", hours_text(h)));
+    let typical = reported_hours(&game).map(|h| format!("Most people take about {}", hours_text(h)));
     let color = color_of(&game);
     let toggle = |on: bool| if on { "btn on" } else { "btn dash" };
     let label = match score() {

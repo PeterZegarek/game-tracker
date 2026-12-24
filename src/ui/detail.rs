@@ -3,7 +3,7 @@
 
 use dioxus::prelude::*;
 
-use super::cabinet::{PAUSED_TEXT, SpineHours, color_of, hours_text, typical_hours};
+use super::cabinet::{ENOUGH_REPORTS, PAUSED_TEXT, SpineHours, color_of, hours_text, reported_hours, typical_hours};
 use super::{AppState, Modal, Rating, format_rating};
 use crate::config::RatingDisplay;
 use crate::cover_color;
@@ -166,7 +166,8 @@ pub fn GameDetail(id: i64) -> Element {
     if game.status != Status::Finished
         && let Some(h) = typical_hours(&game)
     {
-        facts.push(("Typical", format!("about {}", hours_text(h).replace(" h", " hours"))));
+        let label = if reported_hours(&game) == Some(h) { "Typical" } else { "Your guess" };
+        facts.push((label, format!("about {}", hours_text(h).replace(" h", " hours"))));
     }
     if game.status != Status::Wishlist {
         let names: Vec<String> = game.owned_on.iter().filter_map(|p| platforms.tag(*p)).map(|t| everyday_name(&t.platform)).collect();
@@ -191,6 +192,7 @@ pub fn GameDetail(id: i64) -> Element {
     let moves = game.rating.is_some() && same.len() > 1;
     let at = within.unwrap_or(0);
     let title = game.title.clone();
+    let hltb_title = title.clone();
     let start = move |_| {
         state.write(state.db().place_in_status(id, Status::Playing, None));
         state.notify(format!("Now playing {title}"));
@@ -238,6 +240,9 @@ pub fn GameDetail(id: i64) -> Element {
                                 dd { "{v}" }
                             }
                         }
+                    }
+                    if game.status != Status::Finished {
+                        button { class: "credit-link hltb", onclick: move |_| super::open_how_long_to_beat(&hltb_title), "How long is it? See HowLongToBeat" }
                     }
                     if !game.thoughts.trim().is_empty() {
                         p { class: "thoughts", "{game.thoughts}" }
@@ -361,11 +366,12 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
             match igdb::time_to_beat(&creds, igdb_id).await {
                 Ok(ttb) => {
                     let ttb = ttb.unwrap_or_default();
-                    state.check(state.db().set_time_to_beat(id, ttb.hastily, ttb.normally, ttb.completely));
+                    state.check(state.db().set_time_to_beat(id, &ttb));
                     let mut d = draft.write();
                     d.ttb_hastily = ttb.hastily;
                     d.ttb_normally = ttb.normally;
                     d.ttb_completely = ttb.completely;
+                    d.ttb_count = Some(ttb.count.unwrap_or(0));
                     if ttb == Default::default() {
                         state.notify("The catalog has no typical times for this game yet");
                     }
@@ -376,10 +382,15 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
         });
     };
 
-    let typical: Vec<String> = [("rushed", g.ttb_hastily), ("normal", g.ttb_normally), ("completionist", g.ttb_completely)]
-        .into_iter()
-        .filter_map(|(label, s)| s.map(|s| format!("{label} {}", hours_text(s as f64 / 3600.0))))
-        .collect();
+    // What IGDB knows, in words, next to your own estimate.
+    let reported = reported_hours(&g).map(|h| hours_text(h).replace(" h", " hours"));
+    let igdb_says = match (&reported, g.ttb_count) {
+        (Some(h), Some(n)) => format!("IGDB says about {h}, from {n} people"),
+        (Some(h), None) => format!("IGDB says about {h}"),
+        (None, Some(1..ENOUGH_REPORTS)) => "Too few people told IGDB to trust its time".to_string(),
+        (None, _) => "IGDB has no time for it".to_string(),
+    };
+    let hltb_title = g.title.clone();
 
     let mut scores: Vec<(Option<i64>, String)> = vec![(None, "None".to_string())];
     scores.extend((1..=10).map(|n| {
@@ -469,15 +480,26 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                             d.hours_category = if d.hours_category == Some(v) { None } else { Some(v) };
                         })}
                     }
-                    div { class: "row soft typical",
-                        if typical.is_empty() {
-                            span { "No typical times yet" }
-                        } else {
-                            span { "Typical: {typical.join(\", \")}" }
+                    div { class: "row takes",
+                        label { class: "f", "How long it takes"
+                            input {
+                                r#type: "number",
+                                min: "0",
+                                step: "1",
+                                placeholder: "Your guess, in hours",
+                                value: g.my_estimate.map(|h| h.to_string()).unwrap_or_default(),
+                                onchange: move |e| draft.write().my_estimate = e.value().trim().parse::<f64>().ok().filter(|h| *h > 0.0),
+                            }
                         }
-                        if g.igdb_id.is_some() {
-                            button { class: "btn", disabled: fetching(), onclick: refresh_estimate,
-                                if fetching() { "Fetching…" } else { "Refresh" }
+                        div { class: "soft typical",
+                            div { "{igdb_says}" }
+                            div { class: "row",
+                                if g.igdb_id.is_some() {
+                                    button { class: "credit-link", disabled: fetching(), onclick: refresh_estimate,
+                                        if fetching() { "Checking…" } else { "Check again" }
+                                    }
+                                }
+                                button { class: "credit-link", onclick: move |_| super::open_how_long_to_beat(&hltb_title), "See HowLongToBeat" }
                             }
                         }
                     }
