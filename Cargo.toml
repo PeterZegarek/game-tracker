@@ -1,6 +1,6 @@
 [package]
 name = "game-tracker"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "Local-first desktop game tracker"
 publish = false
