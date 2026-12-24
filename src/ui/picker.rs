@@ -1,5 +1,6 @@
 //! "What do you play on?": pick the platforms you own (first launch and
-//! Settings). Common ones are tiles; anything else comes from the IGDB list.
+//! Settings). Common ones are tiles; anything else comes from the IGDB list
+//! and gets a tile too.
 
 use dioxus::prelude::*;
 
@@ -25,6 +26,12 @@ pub fn PlatformPicker() -> Element {
             used_to_own: false,
         })
         .collect();
+
+    // Your other platforms get tiles after those, so they can be switched off
+    // the same way. Their tiles stay until the page closes, to undo a slip.
+    let common: Vec<i64> = tiles.iter().map(|t| t.igdb_id).collect();
+    let mut extra = use_signal(|| chosen.peek().iter().filter(|c| !common.contains(&c.igdb_id)).cloned().collect::<Vec<_>>());
+    let tiles: Vec<MyPlatform> = tiles.into_iter().chain(extra()).collect();
 
     let mut toggle = move |p: MyPlatform| {
         let mut list = chosen();
@@ -107,12 +114,16 @@ pub fn PlatformPicker() -> Element {
                                 key: "{id}",
                                 class: "btn dash",
                                 onclick: move |_| {
-                                    toggle(MyPlatform {
+                                    let platform = MyPlatform {
                                         igdb_id: id,
                                         name: name.clone(),
                                         abbreviation: if abbreviation.is_empty() { name.clone() } else { abbreviation.clone() },
                                         used_to_own: false,
-                                    });
+                                    };
+                                    if !COMMON.iter().any(|b| b.name == name) && !extra.peek().iter().any(|e| e.igdb_id == id) {
+                                        extra.write().push(platform.clone());
+                                    }
+                                    toggle(platform);
                                     search.set(String::new());
                                 },
                                 "Add {name}"
