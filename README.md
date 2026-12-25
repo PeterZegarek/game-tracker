@@ -56,6 +56,13 @@ your games, installs the new version and reopens. It never updates by itself. Th
 accepts updates signed by the author's key. New versions are tried out first, and
 **Get test versions** in Settings offers those too.
 
+### Coming from Backloggd (optional)
+
+**Settings › Backloggd ratings** brings in the games you rated there. Backloggd has no export,
+so you open your games page in your browser and copy it (Ctrl+A, Ctrl+C), and the app reads the
+ratings from the copy. It only looks at the clipboard while that page of the app is open, never
+opens Backloggd itself, and leaves games that are already here as they are.
+
 ### Linking Steam (optional)
 
 **Settings › Steam games and hours** shows the games on your Steam account, adds the ones

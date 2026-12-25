@@ -1837,12 +1837,13 @@ dependencies = [
 
 [[package]]
 name = "game-tracker"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "ab_glyph",
  "arboard",
  "base64 0.22.1",
  "chrono",
+ "clipboard-win",
  "csv",
  "dioxus",
  "directories",

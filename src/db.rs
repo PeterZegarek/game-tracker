@@ -12,6 +12,7 @@ use crate::igdb::TimeToBeat;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -223,6 +224,23 @@ pub struct SteamImport {
     pub wished: Option<i64>,
 }
 
+/// A game to bring in from Backloggd.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackloggdImport {
+    pub game: NewGame,
+    pub status: Status,
+    pub rating: Option<i64>,
+}
+
+/// Everything about a deleted game, to put it back with `restore`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deleted {
+    /// Its whole row, by column, so nothing can be forgotten.
+    row: Vec<(String, Value)>,
+    /// DLC that belonged to it. Deleting it cleared that.
+    dlc: Vec<i64>,
+}
+
 /// A platform the user picked in "What do you play on?".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MyPlatform {
@@ -354,6 +372,24 @@ fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
 
 fn err(e: rusqlite::Error) -> String {
     e.to_string()
+}
+
+/// The words for adding a game twice.
+fn already_here(e: rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+            "That game is already in your library".to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
+/// The order to add several games in, and whether each gets a place. Backlog
+/// and Now playing have places. The other lists show the newest first, so those
+/// go in backwards to stand in the order they were shown in.
+fn in_order<T>(games: &[T], status: impl Fn(&T) -> Status) -> Vec<(&T, bool)> {
+    let (placed, others): (Vec<&T>, Vec<&T>) = games.iter().partition(|g| matches!(status(g), Status::Backlog | Status::Playing));
+    placed.into_iter().map(|g| (g, true)).chain(others.into_iter().rev().map(|g| (g, false))).collect()
 }
 
 /// Empty strings from form fields become NULL.
@@ -556,14 +592,7 @@ impl Db {
                 start_date
             ],
         )
-        .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(f, _)
-                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                "That game is already in your library".to_string()
-            }
-            other => other.to_string(),
-        })?;
+        .map_err(already_here)?;
         Ok(conn.last_insert_rowid())
     }
 
@@ -663,10 +692,7 @@ impl Db {
     pub fn import_steam(&self, games: &[SteamImport], totals: &[Total], fill: &[i64], leave: &[i64]) -> DbResult<()> {
         let mut conn = self.connect()?;
         let tx = conn.transaction().map_err(err)?;
-        // These two lists have places. The others show the newest first, so
-        // those go in backwards to stand in the order they were shown in.
-        let (placed, others): (Vec<_>, Vec<_>) = games.iter().partition(|g| matches!(g.status, Status::Backlog | Status::Playing));
-        for (game, has_place) in placed.into_iter().map(|g| (g, true)).chain(others.into_iter().rev().map(|g| (g, false))) {
+        for (game, has_place) in in_order(games, |g| g.status) {
             let place = if has_place { Some(next_position(&tx, SortColumn::Backlog, None)?) } else { None };
             add_from_steam(&tx, game, place)?;
         }
@@ -674,6 +700,11 @@ impl Db {
             for id in ids {
                 tx.execute("UPDATE games SET hours_from = ?2 WHERE id = ?1", params![id, from.as_str()]).map_err(err)?;
             }
+        }
+        // Games without a platform, such as from Backloggd, are on PC from
+        // here on, or the next checks would pass them over.
+        for id in fill {
+            tx.execute("UPDATE games SET owned_on = ?2 WHERE id = ?1 AND owned_on = ''", params![id, join_ids(&[crate::steam::PC])]).map_err(err)?;
         }
         store_totals(&tx, totals, true)?;
         // Also when no total changed, for the games that were just added.
@@ -763,11 +794,89 @@ impl Db {
         tx.commit().map_err(err)
     }
 
-    pub fn delete(&self, id: i64) -> DbResult<()> {
-        let conn = self.connect()?;
-        conn.execute("DELETE FROM games WHERE id = ?1", [id])
+    pub fn delete(&self, id: i64) -> DbResult<Deleted> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        let deleted = {
+            let mut stmt = tx.prepare("SELECT * FROM games WHERE id = ?1").map_err(err)?;
+            let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
+            let row = stmt
+                .query_row([id], |r| columns.iter().enumerate().map(|(i, name)| Ok((name.clone(), r.get(i)?))).collect())
+                .optional()
+                .map_err(err)?
+                .ok_or("Game not found")?;
+            let mut stmt = tx.prepare("SELECT id FROM games WHERE parent_id = ?1").map_err(err)?;
+            let dlc = stmt.query_map([id], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+            Deleted { row, dlc }
+        };
+        tx.execute("DELETE FROM games WHERE id = ?1", [id]).map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok(deleted)
+    }
+
+    /// Puts a deleted game back exactly as it was, its place included.
+    pub fn restore(&self, deleted: &Deleted) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        let exists = |id: &Value| tx.query_row("SELECT EXISTS (SELECT 1 FROM games WHERE id = ?1)", [id], |r| r.get::<_, bool>(0)).map_err(err);
+        let mut row = deleted.row.clone();
+        for (name, value) in &mut row {
+            // A game added since can have taken its number, and the game a DLC
+            // belongs to can be gone as well.
+            if (name == "id" && exists(value)?) || (name == "parent_id" && !exists(value)?) {
+                *value = Value::Null;
+            }
+        }
+        let names: Vec<&str> = row.iter().map(|(name, _)| name.as_str()).collect();
+        let marks = vec!["?"; row.len()].join(", ");
+        tx.execute(
+            &format!("INSERT INTO games ({}) VALUES ({marks})", names.join(", ")),
+            rusqlite::params_from_iter(row.iter().map(|(_, value)| value)),
+        )
+        .map_err(already_here)?;
+        let id = tx.last_insert_rowid();
+        for dlc in &deleted.dlc {
+            tx.execute("UPDATE games SET parent_id = ?2 WHERE id = ?1 AND parent_id IS NULL", [*dlc, id]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    // ---- Backloggd ----
+
+    /// Adds games from Backloggd, all in one save. Rated ones line up after the
+    /// games with their score, in the order given.
+    pub fn import_backloggd(&self, games: &[BackloggdImport]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        // Rated ones have a place in their score, so those go in forwards.
+        let (rated, others): (Vec<_>, Vec<_>) = games.iter().cloned().partition(|g| g.rating.is_some());
+        for (import, has_place) in rated.iter().map(|g| (g, false)).chain(in_order(&others, |g| g.status)) {
+            let place = if has_place { Some(next_position(&tx, SortColumn::Backlog, None)?) } else { None };
+            let rank = match import.rating {
+                Some(score) => Some(next_position(&tx, SortColumn::RankInScore, Some(score))?),
+                None => None,
+            };
+            let game = &import.game;
+            tx.execute(
+                "INSERT INTO games (igdb_id, title, cover_url, release_year, owned_on, catalog_platforms,
+                                    status, backlog_pos, rating, rank_in_score)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    game.igdb_id,
+                    game.title.trim(),
+                    game.cover_url,
+                    game.release_year,
+                    join_ids(&game.owned_on),
+                    join_ids(&game.catalog_platforms),
+                    import.status.as_str(),
+                    place,
+                    import.rating,
+                    rank,
+                ],
+            )
             .map_err(err)?;
-        Ok(())
+        }
+        tx.commit().map_err(err)
     }
 
     /// Finished games with no score yet: the tray under the wall.
@@ -1037,6 +1146,57 @@ fn next_position(conn: &Connection, column: SortColumn, score: Option<i64>) -> D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deleted_game_comes_back_whole() {
+        let db = temp_db();
+        let add = |title: &str| db.insert(&NewGame { igdb_id: Some(title.len() as i64), title: title.into(), ..Default::default() }, Status::Finished).unwrap();
+        let ids = [add("a"), add("bb"), add("ccc")];
+        for id in ids {
+            db.place_in_score(id, Some(8), None).unwrap();
+        }
+        let dlc = add("four");
+        db.update(&Game { is_dlc: true, parent_id: Some(ids[1]), ..db.get(dlc).unwrap().unwrap() }).unwrap();
+        let edited = Game { thoughts: "Great".into(), hours: Some(12.5), end_date: Some("2026-01-02".into()), completed_100: true, ..db.get(ids[1]).unwrap().unwrap() };
+        db.update(&edited).unwrap();
+        db.set_cover_colors(&[(ids[1], "#123456".into())]).unwrap();
+        let before = db.all().unwrap();
+        let order = db.ranked().unwrap();
+
+        let deleted = db.delete(ids[1]).unwrap();
+        assert_eq!((db.get(ids[1]).unwrap(), db.get(dlc).unwrap().unwrap().parent_id), (None, None));
+        db.restore(&deleted).unwrap();
+        assert_eq!((db.all().unwrap(), db.ranked().unwrap()), (before, order));
+        assert_eq!(db.restore(&deleted), Err("That game is already in your library".into()));
+
+        // The last number gets used again, and a base game can go as well.
+        let (last, _) = (db.delete(dlc).unwrap(), db.delete(ids[1]).unwrap());
+        let new = add("fifth");
+        assert_eq!(new, dlc);
+        db.restore(&last).unwrap();
+        let back = db.all().unwrap().into_iter().find(|g| g.title == "four").unwrap();
+        assert!(back.id != new && back.parent_id.is_none());
+        assert!(db.delete(999).is_err());
+    }
+
+    #[test]
+    fn backloggd_games_line_up() {
+        let db = temp_db();
+        let here = db.insert(&NewGame { title: "Here".into(), ..Default::default() }, Status::Finished).unwrap();
+        db.place_in_score(here, Some(9), None).unwrap();
+        let new = |title: &str, status, rating| BackloggdImport { game: NewGame { title: title.into(), ..Default::default() }, status, rating };
+        let games = [
+            new("Z", Status::Finished, Some(9)),
+            new("A", Status::Finished, Some(9)),
+            new("Ten", Status::Finished, Some(10)),
+            new("Later", Status::Backlog, None),
+            new("Last", Status::Backlog, None),
+        ];
+        db.import_backloggd(&games).unwrap();
+        let titles = |list: Vec<Game>| list.into_iter().map(|g| g.title).collect::<Vec<_>>();
+        assert_eq!(titles(db.ranked().unwrap()), ["Ten", "Here", "Z", "A"]);
+        assert_eq!(titles(db.by_status(Status::Backlog).unwrap()), ["Later", "Last"]);
+    }
 
     fn temp_db() -> Db {
         let dir = std::env::temp_dir().join(format!(

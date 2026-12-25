@@ -340,7 +340,6 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
     let id = game.id;
     // An editable copy, written to the database on Save.
     let mut draft = use_signal(|| game.clone());
-    let mut confirm_delete = use_signal(|| false);
     let mut fetching = use_signal(|| false);
     let display = state.rating_display();
     let platforms = state.platforms();
@@ -362,12 +361,10 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
         }
     };
     let delete = move |_| {
-        if !confirm_delete() {
-            confirm_delete.set(true);
-            return;
-        }
-        if state.check(state.db().delete(id)).is_some() {
-            state.notify(format!("Deleted {}", draft().title));
+        // The saved name, not one that's being typed.
+        let title = state.db().get(id).ok().flatten().map(|g| g.title).unwrap_or_default();
+        if let Some(deleted) = state.check(state.db().delete(id)) {
+            state.offer_undo(title, deleted);
             state.selected.set(None);
             state.refresh();
         }
@@ -556,7 +553,7 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                         button { class: "btn lg", onclick: move |_| on_done.call(()), "Cancel" }
                         span { class: "fill" }
                         button { class: "btn bad", onclick: delete,
-                            if confirm_delete() { "Press again to delete" } else { "Delete" }
+                            "Delete"
                         }
                     }
                 }

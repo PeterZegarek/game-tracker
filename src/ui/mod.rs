@@ -2,6 +2,7 @@
 //! component reads with `use_context::<AppState>()`.
 
 mod add;
+mod backloggd;
 mod cabinet;
 mod detail;
 mod finish;
@@ -15,10 +16,13 @@ mod share;
 mod steam;
 mod update;
 
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use dioxus::prelude::*;
 
 use crate::config::{Config, RatingDisplay};
-use crate::db::{Db, MyPlatform};
+use crate::db::{Db, Deleted, MyPlatform};
 use crate::export;
 use crate::platforms;
 
@@ -111,6 +115,7 @@ pub enum Modal {
     Share,
     /// Picking games and hours to bring in from Steam.
     SteamImport,
+    Backloggd,
     /// Downloading and installing a newer version.
     Update,
 }
@@ -141,6 +146,10 @@ pub struct AppState {
 pub struct Toast {
     pub text: String,
     pub is_error: bool,
+    /// A game that was just deleted, for the Undo button.
+    pub deleted: Option<(String, Rc<Deleted>)>,
+    /// Which message it is, so the time of an earlier one can't close it.
+    number: u64,
 }
 
 impl AppState {
@@ -154,23 +163,38 @@ impl AppState {
     }
 
     pub fn notify(self, text: impl Into<String>) {
-        self.show(text.into(), false, 4);
+        self.show(text.into(), false, None, 4);
     }
 
     pub fn error(self, text: impl Into<String>) {
         // Long enough to read it and press Report.
-        self.show(text.into(), true, 12);
+        self.show(text.into(), true, None, 12);
+    }
+
+    /// Says a game is deleted, with ten seconds to change your mind.
+    pub fn offer_undo(self, title: String, deleted: Deleted) {
+        self.show(format!("Deleted {title}"), false, Some((title, Rc::new(deleted))), 10);
+    }
+
+    /// Puts a deleted game back.
+    fn undo(self, title: &str, deleted: &Deleted) {
+        if self.check(self.db().restore(deleted)).is_some() {
+            self.notify(format!("{title} is back"));
+            self.refresh();
+        }
     }
 
     /// Shows a message at the bottom that closes by itself after `seconds`
-    /// (errors stay a little longer). Clicking it closes it sooner.
-    fn show(mut self, text: String, is_error: bool, seconds: u64) {
-        self.toast.set(Some(Toast { text: text.clone(), is_error }));
+    /// (errors stay a little longer).
+    fn show(mut self, text: String, is_error: bool, deleted: Option<(String, Rc<Deleted>)>, seconds: u64) {
+        static SHOWN: AtomicU64 = AtomicU64::new(0);
+        let number = SHOWN.fetch_add(1, Ordering::Relaxed);
+        self.toast.set(Some(Toast { text, is_error, deleted, number }));
         let mut toast = self.toast;
         // Not tied to the screen that showed it, which may close first.
         dioxus::dioxus_core::spawn_forever(async move {
             tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
-            if toast.peek().as_ref().is_some_and(|t| t.text == text && t.is_error == is_error) {
+            if toast.peek().as_ref().is_some_and(|t| t.number == number) {
                 toast.set(None);
             }
         });
@@ -429,6 +453,7 @@ pub fn App() -> Element {
                 Some(Modal::Guide) => rsx! { guide::FirstLaunch {} },
                 Some(Modal::Share) => rsx! { share::ShareImage {} },
                 Some(Modal::SteamImport) => rsx! { import::SteamImport {} },
+                Some(Modal::Backloggd) => rsx! { backloggd::BackloggdImport {} },
                 Some(Modal::Update) => rsx! { update::UpdatePage {} },
                 None => rsx! {},
             }
@@ -491,9 +516,18 @@ fn ToastView() -> Element {
         return rsx! {};
     };
     let class = if toast.is_error { "toast error" } else { "toast" };
+    let undo = toast.deleted.is_some();
     rsx! {
-        div { class, onclick: move |_| state.toast.set(None),
+        div {
+            class,
+            role: "status",
+            // Clicking it closes it sooner, except where a click just beside
+            // Undo would lose it.
+            onclick: move |_| if !undo { state.toast.set(None) },
             span { "{toast.text}" }
+            if let Some((title, deleted)) = toast.deleted.clone() {
+                button { class: "toast-do", onclick: move |_| state.undo(&title, &deleted), "Undo" }
+            }
             if toast.is_error {
                 button {
                     class: "toast-do",
@@ -505,12 +539,20 @@ fn ToastView() -> Element {
                     "Report"
                 }
             }
-            span { class: "toast-close", "×" }
+            button { class: "toast-close", "aria-label": "Close", onclick: move |_| state.toast.set(None), "×" }
         }
     }
 }
 
 // ---- Icons (inline SVG, drawn with the text color) ----
+
+fn icon_out() -> Element {
+    rsx! {
+        svg { width: "17", height: "17", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2.2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+            path { d: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" }
+        }
+    }
+}
 
 fn icon_search() -> Element {
     rsx! {

@@ -107,6 +107,17 @@ pub fn color_choices(url: &str, cache: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The color for a cover, downloading it if needed.
+pub async fn color(url: &str, cache: &Path) -> Option<String> {
+    let bytes = fetch(url, cache).await?;
+    // Off the window's thread, so it never freezes meanwhile.
+    let color = tokio::task::spawn_blocking(move || {
+        let img = image::load_from_memory(&bytes).ok()?;
+        Some(cover_color::candidates(&img).swap_remove(0))
+    });
+    color.await.ok()?
+}
+
 /// Finds a color for every game that has a cover and no color yet. Covers that
 /// can't be loaded are skipped and tried again next time. Returns how many
 /// games got a color.
@@ -114,15 +125,7 @@ pub async fn fill_colors(db: Db, cache: PathBuf) -> usize {
     let Ok(missing) = db.missing_colors() else { return 0 };
     let jobs = missing.into_iter().map(|(id, url)| {
         let cache = cache.clone();
-        async move {
-            let bytes = fetch(&url, &cache).await?;
-            // Off the window's thread, so it never freezes meanwhile.
-            let color = tokio::task::spawn_blocking(move || {
-                let img = image::load_from_memory(&bytes).ok()?;
-                Some(cover_color::candidates(&img).swap_remove(0))
-            });
-            Some((id, color.await.ok()??))
-        }
+        async move { Some((id, color(&url, &cache).await?)) }
     });
     // A few at a time: an import can bring in hundreds of covers.
     let found: Vec<Option<(i64, String)>> = futures_util::stream::iter(jobs).buffer_unordered(8).collect().await;

@@ -125,6 +125,12 @@ mod tests {
         assert_eq!(text, "No room in [data folder]/covers or [home]/x, [key]");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_says_its_version() {
+        assert!(system().starts_with("Windows 1") && system().ends_with(')'), "{}", system());
+    }
+
     #[test]
     fn windows_versions_are_named() {
         assert_eq!(windows_name("\r\nMicrosoft Windows [Version 10.0.26100.2605]\r\n").as_deref(), Some("Windows 11 (26100)"));

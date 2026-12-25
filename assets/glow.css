@@ -371,7 +371,12 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .toast.error { background: #2a1216; color: #ffd6cf; box-shadow: inset 0 0 0 1.5px #ff8f80, 0 10px 30px #000a; border-radius: 16px; padding: 10px 16px 10px 20px; }
 .toast-do { flex: none; min-height: 40px; padding: 0 17px; border-radius: 20px; background: #ffd6cf; color: #2a1216; font-weight: 700; }
 .toast-do:hover { background: #fff; }
-.toast-close { font-size: 20px; line-height: 1; opacity: .7; }
+/* Undo, on the white message. */
+.toast:not(.error) .toast-do { background: #0f0e11; color: #fff; }
+.toast:not(.error) .toast-do:hover { background: #33313a; }
+.toast:not(.error):has(.toast-do) { cursor: default; padding: 6px 8px 6px 20px; border-radius: 26px; }
+.toast button:focus-visible { outline-color: currentColor; }
+.toast-close { min-width: 28px; min-height: 40px; text-align: center; font-size: 20px; line-height: 1; opacity: .7; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
@@ -562,6 +567,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .g-tabs { display: flex; gap: 4px; margin: 0 0 14px -18px; }
 .g-step.wide { width: min(1240px, 100%); align-self: flex-start; }
 .g-step .fill-list { margin-top: 22px; }
+.g-step h3 { margin-top: 28px; }
+.g-step h3 + .fill-list { margin-top: 12px; }
 .g .add-results { min-height: 0; }
 .g-put { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: 1 1 420px; }
 .g-put b { font-size: 17px; margin-right: 8px; min-width: 0; }
@@ -570,6 +577,24 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .g-helptitle { font-size: 19px; font-weight: 800; margin-bottom: 12px; }
 .g-help { margin: 0; padding: 24px 28px 24px 46px; border-radius: 24px; background: #ffffff0f; box-shadow: inset 0 0 0 1.5px #ffffff24; line-height: 1.5; font-size: 16px; font-weight: 500; }
 .g-help li + li { margin-top: 12px; }
+
+/* Backloggd: copy, then check */
+.bk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 34px; margin-top: 28px; align-items: start; }
+@media (max-width: 860px) { .bk { grid-template-columns: minmax(0, 1fr); gap: 22px; } }
+.bk .g-help { padding-block: 22px; }
+.bk .g-help li + li { margin-top: 18px; }
+.bk .g-help .btn { margin-top: 10px; }
+.bk kbd { font: inherit; font-size: 14px; font-weight: 800; padding: 3px 9px; border-radius: 8px; background: #ffffff24; box-shadow: inset 0 0 0 1.5px #ffffff3d; white-space: nowrap; }
+.bk-cab .line { min-height: 178px; padding: 30px 0 0 22px; }
+.bk-cab .strip + .line { padding-top: 20px; min-height: 0; }
+.bk-cab .wait { align-self: center; margin: 0 auto; padding: 0 22px 22px 0; text-align: center; font-size: 17px; }
+.bk-cab .slab { padding: 0 22px; min-height: 60px; }
+.bk-now { min-height: 48px; margin: 0 4px 14px; font-size: 16px; line-height: 1.5; }
+.bk-now b { color: #8fe0b4; }
+.bk-now.no b { color: #ffd28f; }
+.imp-under .rated { font-weight: 700; }
+@media (max-width: 1100px) { .g-boxes { gap: 14px; } }
+@media (max-width: 760px) { .g-boxes { gap: 8px; justify-content: space-between; } .g-box > span:last-child { display: none; } .g-face { width: 44px; } }
 
 /* All set */
 .g-list { margin: 28px 0 0; border-radius: 30px; background: linear-gradient(#232128, #1a181e); box-shadow: inset 0 0 0 1.5px #ffffff38; overflow: clip; }

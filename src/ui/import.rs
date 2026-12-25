@@ -17,7 +17,7 @@ use crate::shelf::Spot;
 use crate::steam::{self, Found, Link};
 
 /// Where a picked game can go.
-const PLACES: [Status; 5] = [Status::Backlog, Status::Playing, Status::Finished, Status::Paused, Status::Dropped];
+pub const PLACES: [Status; 5] = [Status::Backlog, Status::Playing, Status::Finished, Status::Paused, Status::Dropped];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Step {
@@ -27,7 +27,7 @@ enum Step {
 
 /// Where the steps are shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Frame {
+pub enum Frame {
     Page,
     Guide,
 }
@@ -39,8 +39,8 @@ enum Show {
     NeverPlayed,
 }
 
-/// What Steam's hours mean for the games already here. Empty in the guide,
-/// which is for people without any.
+/// What Steam's hours mean for the games already here. In the guide those are
+/// the ones that just came from Backloggd.
 #[derive(Default)]
 struct Library {
     /// On the account as well.
@@ -61,7 +61,7 @@ impl Library {
             typed: Vec::new(),
             unsure: Vec::new(),
         };
-        for game in all.into_iter().filter(steam::can_follow) {
+        for game in all.into_iter().filter(steam::could_follow) {
             match link.totals.iter().find(|t| t.id == game.id) {
                 Some(total) => {
                     // Matched but never played on Steam: nothing to show yet.
@@ -72,7 +72,7 @@ impl Library {
                         library.typed.push((game, hours));
                     }
                 }
-                None if game.status != Status::Backlog => library.unsure.push(game),
+                None if game.status != Status::Backlog && steam::can_follow(&game) => library.unsure.push(game),
                 None => {}
             }
         }
@@ -150,6 +150,7 @@ impl Import {
 
     /// Hands the guide's import an account, which is linked from here on.
     pub fn open(mut self, state: AppState, link: Link) {
+        self.library.set(Rc::new(Library::new(state.check(state.db().all()).unwrap_or_default(), &link)));
         self.link.set(Rc::new(link));
         self.keep_link(state, true);
     }
@@ -158,21 +159,25 @@ impl Import {
         !self.link.read().steam_id.is_empty()
     }
 
-    /// Takes the games that were just added off the list, so going back in the
+    /// Takes games that were added since off the list, so going back in the
     /// guide offers the rest.
-    pub fn drop_added(mut self) {
-        let added = self.picks.take();
+    pub fn recheck(mut self, state: AppState) {
+        if !self.is_open() {
+            return;
+        }
+        let all = state.check(state.db().all()).unwrap_or_default();
         let mut link = (*self.link()).clone();
-        let mut place = 0..;
-        link.new.retain(|_| !place.next().is_some_and(|i: usize| added.contains_key(&i)));
-        self.link.set(Rc::new(link));
+        link.recheck(&all);
+        self.picks.set(HashMap::new());
         self.off_new.set(HashSet::new());
+        self.library.set(Rc::new(Library::new(all, &link)));
+        self.link.set(Rc::new(link));
     }
 
-    /// Whether any picked game has hours to fill in.
+    /// Whether there are hours to fill in.
     pub fn has_hours(&self) -> bool {
         let link = self.link();
-        self.picks.read().keys().any(|i| steam::hours(link.new[*i].minutes).is_some())
+        !self.library.read().blanks.is_empty() || self.picks.read().keys().any(|i| steam::hours(link.new[*i].minutes).is_some())
     }
 
     fn link(&self) -> Rc<Link> {
@@ -381,9 +386,8 @@ fn ImportPage(link: Link) -> Element {
 
 // ---- 1. Games ----
 
-#[component]
-fn Title(text: String) -> Element {
-    match use_context::<Import>().frame {
+pub fn title(frame: Frame, text: &str) -> Element {
+    match frame {
         Frame::Page => rsx! { h2 { class: "imp-title", "{text}" } },
         Frame::Guide => rsx! { super::guide::Heading { text } },
     }
@@ -400,7 +404,7 @@ pub fn GamesStep() -> Element {
     let count = if link.new.is_empty() { "All here".to_string() } else { format!("{} not here yet", count_text(shown.len())) };
 
     rsx! {
-        Title { text: "Which Steam games do you want here?" }
+        {title(import.frame, "Which Steam games do you want here?")}
         p { class: "soft g-lead", "Check the ones for your shelves and leave the rest. Nothing is added until the end." }
         div { class: "imp-tools",
             label { class: "add-field",
@@ -449,7 +453,7 @@ pub fn GamesStep() -> Element {
                     }
                 }
             }
-            if import.frame == Frame::Page {
+            if import.frame == Frame::Page || here > 0 {
                 div { class: "slab add-slab",
                     span { "{count}" }
                     if here > 0 {
@@ -644,7 +648,7 @@ pub fn HoursStep() -> Element {
     let fresh: Vec<(usize, Status, f64)> =
         import.picked().into_iter().filter_map(|(i, st)| Some((i, st, steam::hours(link.new[i].minutes)?))).collect();
     let total = fresh.len() + library.blanks.len();
-    let title = if total > 0 { format!("Steam has hours for {}", count_text(total)) } else { "No hours to fill in".to_string() };
+    let heading = if total > 0 { format!("Steam has hours for {}", count_text(total)) } else { "No hours to fill in".to_string() };
     let about = if total > 0 {
         "Steam counts all the time a game was open, so switch off any that look wrong. The rest keep up with Steam as you play."
     } else {
@@ -652,10 +656,10 @@ pub fn HoursStep() -> Element {
     };
 
     rsx! {
-        Title { text: title }
+        {title(import.frame, &heading)}
         p { class: "soft g-lead", "{about}" }
         if !fresh.is_empty() {
-            if import.frame == Frame::Page {
+            if import.frame == Frame::Page || !library.blanks.is_empty() {
                 h3 { "Games you just picked" }
             }
             ul { class: "fill-list",

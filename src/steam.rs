@@ -54,6 +54,27 @@ pub fn hours(minutes: i64) -> Option<f64> {
     Some((minutes as f64 / 6.0).round() / 10.0).filter(|h| *h > 0.0)
 }
 
+impl Link {
+    /// Sorts the games again after some were added, without asking Steam.
+    pub fn recheck(&mut self, library: &[Game]) {
+        let known = |f: &Found| {
+            let same = |g: &&Game| g.steam_appid == Some(f.appid) || (g.igdb_id.is_some() && g.igdb_id == f.game.igdb_id);
+            library.iter().filter(|g| g.status != Status::Wishlist).find(same)
+        };
+        let (mut here, mut totals) = (Vec::new(), Vec::new());
+        self.new.retain(|f| {
+            let Some(game) = known(f) else { return true };
+            here.push(game.id);
+            if could_follow(game) {
+                totals.push(Total { id: game.id, appid: f.appid, minutes: f.minutes });
+            }
+            false
+        });
+        self.here.append(&mut here);
+        self.totals.append(&mut totals);
+    }
+}
+
 /// Where an imported game goes unless something else is picked.
 pub fn first_place(minutes: i64) -> Status {
     if hours(minutes).is_some() { Status::Finished } else { Status::Backlog }
@@ -184,6 +205,12 @@ pub fn can_follow(game: &Game) -> bool {
     game.owned_on.contains(&PC) && !game.is_dlc && game.status != Status::Wishlist
 }
 
+/// The same for the import, where the user sees each one first. It takes games
+/// without a platform too, such as from Backloggd: owning them on Steam means PC.
+pub fn could_follow(game: &Game) -> bool {
+    can_follow(game) || (game.owned_on.is_empty() && !game.is_dlc && game.status != Status::Wishlist)
+}
+
 /// Finds Steam's totals for the games in the app. Known matches don't need
 /// IGDB, so they still count when it can't be reached; its error comes along.
 async fn match_games(creds: &Credentials, library: &[Game], owned: &[SteamGame]) -> (Vec<Total>, Result<(), String>) {
@@ -192,15 +219,15 @@ async fn match_games(creds: &Credentials, library: &[Game], owned: &[SteamGame])
         Ok(listed) => (listed, Ok(())),
         Err(e) => (Vec::new(), Err(e)),
     };
-    (totals(library, owned, &listed), asked)
+    (totals(library, owned, &listed, can_follow), asked)
 }
 
 /// `listed` holds (IGDB id, Steam app id). A game can have several, such as an
 /// older edition; the one that was played most counts.
-fn totals(library: &[Game], owned: &[SteamGame], listed: &[(i64, i64)]) -> Vec<Total> {
+fn totals(library: &[Game], owned: &[SteamGame], listed: &[(i64, i64)], follows: fn(&Game) -> bool) -> Vec<Total> {
     library
         .iter()
-        .filter(|g| can_follow(g))
+        .filter(|g| follows(g))
         .filter_map(|g| {
             let is_match = |s: &&SteamGame| match g.steam_appid {
                 Some(appid) => s.appid == appid,
@@ -241,7 +268,7 @@ async fn sort_out(link: Link, creds: &Credentials, db: &Db) -> Result<Link, Stri
         igdb::games_on_steam(creds, &appids).await.map_err(|e| format!("Steam answered, but IGDB couldn't match the games: {e}"))?;
     let library = db.all()?;
     let listed: Vec<(i64, i64)> = catalog.iter().map(|(appid, game)| (game.igdb_id, *appid)).collect();
-    let totals = totals(&library, &link.games, &listed);
+    let totals = totals(&library, &link.games, &listed, could_follow);
     let (new, here) = split(&library, &link.games, &catalog);
     Ok(Link { totals, new, here, ..link })
 }
@@ -365,13 +392,13 @@ mod tests {
         let owned = [(400, 10), (401, 99), (500, 5), (600, 70)].map(|(appid, minutes)| SteamGame { appid, name: String::new(), minutes });
         let library = db.all().unwrap();
         // Two editions of one game, one Steam game nobody listed, and a Switch copy.
-        let found = totals(&library, &owned, &[(1, 400), (1, 401), (2, 999), (3, 600)]);
+        let found = totals(&library, &owned, &[(1, 400), (1, 401), (2, 999), (3, 600)], could_follow);
         assert_eq!(found, [Total { id: portal, appid: 401, minutes: 99 }]);
         // One picked by hand needs no list.
         let picked: Vec<Game> = library.into_iter().map(|g| if g.id == other { Game { steam_appid: Some(500), ..g } } else { g }).collect();
-        assert_eq!(totals(&picked, &owned, &[]), [Total { id: other, appid: 500, minutes: 5 }]);
+        assert_eq!(totals(&picked, &owned, &[], can_follow), [Total { id: other, appid: 500, minutes: 5 }]);
         // And it wins over the one IGDB lists.
-        assert_eq!(totals(&picked, &owned, &[(2, 600)]), [Total { id: other, appid: 500, minutes: 5 }]);
+        assert_eq!(totals(&picked, &owned, &[(2, 600)], can_follow), [Total { id: other, appid: 500, minutes: 5 }]);
     }
 
     #[test]
@@ -401,6 +428,13 @@ mod tests {
         assert_eq!(seen, [(51, 600, "IGDB 5", None), (30, 0, "IGDB 3", Some(wished)), (70, 0, "IGDB 7", None), (60, 900, "Steam 60", None)]);
         assert_eq!((first_place(600), first_place(2), first_place(0)), (Status::Finished, Status::Backlog, Status::Backlog));
         assert!(new.iter().all(|f| f.game.owned_on == [PC]));
+
+        // One of them comes in some other way, without a platform.
+        let added = db.insert(&NewGame { igdb_id: Some(5), title: "IGDB 5".into(), ..Default::default() }, Status::Finished).unwrap();
+        let mut link = Link { new, here, ..Default::default() };
+        link.recheck(&db.all().unwrap());
+        assert_eq!((link.new.len(), link.here.contains(&added)), (3, true));
+        assert_eq!(link.totals, [Total { id: added, appid: 51, minutes: 600 }]);
     }
 
     #[test]

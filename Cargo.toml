@@ -1,6 +1,6 @@
 [package]
 name = "game-tracker"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 description = "Local-first desktop game tracker"
 publish = false
@@ -25,6 +25,11 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.22"
 ssh-key = { version = "0.7.1", default-features = false, features = ["ed25519", "alloc"] }
 sha2 = "0.11.3"
+
+[target.'cfg(windows)'.dependencies]
+# Tells whether something was copied without opening the clipboard, for the
+# Backloggd import. arboard uses it too.
+clipboard-win = "5"
 
 [profile.dev]
 # Keeps debug builds fast while making dependencies reasonably quick at runtime.

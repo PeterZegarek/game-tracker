@@ -1,5 +1,5 @@
 //! The first launch guide: a few choices, connecting game search, bringing in
-//! Steam games, and a summary. Every choice is saved as it's made, so closing
+//! games from Backloggd and Steam, and a summary. Every choice is saved as it's made, so closing
 //! it midway loses nothing, and everything can be changed in Settings later.
 
 use std::sync::LazyLock;
@@ -8,9 +8,10 @@ use base64::Engine;
 use dioxus::prelude::*;
 
 use super::add::stand_in;
+use super::backloggd::{CheckStep, CopyStep, use_import};
 use super::cabinet::{GameBox, SpineHours, count_text};
-use super::import::{GamesStep, GuidePut, HoursStep, Import, Outcome};
-use super::{AppState, Modal, Rank, Rating, View, settings};
+use super::import::{Frame, GamesStep, GuidePut, HoursStep, Import, Outcome};
+use super::{AppState, icon_out, Modal, Rank, Rating, View, settings};
 use crate::config::RatingDisplay;
 use crate::cover_color;
 use crate::db::{Game, MyPlatform, NewGame};
@@ -25,6 +26,9 @@ enum Step {
     Ratings,
     Platforms,
     Search,
+    /// Copying the pages.
+    Backloggd,
+    BackloggdCheck,
     /// Linking the account.
     Steam,
     SteamGames,
@@ -33,6 +37,10 @@ enum Step {
 }
 
 impl Step {
+    fn is_backloggd(self) -> bool {
+        matches!(self, Step::Backloggd | Step::BackloggdCheck)
+    }
+
     fn is_steam(self) -> bool {
         matches!(self, Step::Steam | Step::SteamGames | Step::SteamHours)
     }
@@ -44,6 +52,8 @@ struct Guide {
     step: Signal<Step>,
     /// Steps that were left, so their boxes are filled in.
     seen: Signal<Vec<Step>>,
+    /// How many games came in from Backloggd so far.
+    backloggd: Signal<usize>,
     /// What came in from Steam so far.
     steam: Signal<Outcome>,
     /// How far the way to the keys got, and the name made up for Twitch. They
@@ -67,11 +77,25 @@ impl Guide {
         self.go(if import.is_open() { Step::SteamGames } else { Step::Steam });
     }
 
+    /// Adds what was checked, before going on to Steam.
+    fn add_ratings(mut self, state: AppState, ratings: super::backloggd::Import, import: Import) {
+        spawn(async move {
+            let Some(added) = ratings.save(state).await else { return };
+            *self.backloggd.write() += added.count;
+            import.recheck(state);
+            self.after_ratings(state, import);
+        });
+    }
+
+    fn after_ratings(self, state: AppState, import: Import) {
+        if plays_on_pc(state) { self.go_steam(import) } else { self.go(Step::Done) }
+    }
+
     /// Adds the picked games, then goes to the summary.
     fn add_games(mut self, state: AppState, import: Import) {
         spawn(async move {
             let Some(done) = import.save(state).await else { return };
-            import.drop_added();
+            import.recheck(state);
             let before = *self.steam.peek();
             self.steam.set(Outcome {
                 added: before.added + done.added,
@@ -109,11 +133,13 @@ pub fn FirstLaunch() -> Element {
     let guide = use_context_provider(|| Guide {
         step: Signal::new(Step::Welcome),
         seen: Signal::new(Vec::new()),
+        backloggd: Signal::new(0),
         steam: Signal::new(Outcome::default()),
         part: Signal::new(1),
         name: Signal::new(made_up_name()),
     });
     let import = use_context_provider(Import::in_guide);
+    let ratings = use_import(Frame::Guide);
     let step = (guide.step)();
 
     rsx! {
@@ -127,7 +153,7 @@ pub fn FirstLaunch() -> Element {
                 header { class: "g-top",
                     strong { class: "brand", "Game Tracker" }
                     if step != Step::Done {
-                        button { class: "btn plain", disabled: (import.saving)(), onclick: move |_| end(state, None), "Skip setup" }
+                        button { class: "btn plain", disabled: (import.saving)() || (ratings.saving)(), onclick: move |_| end(state, None), "Skip setup" }
                     }
                 }
                 div { class: "g-main",
@@ -136,6 +162,8 @@ pub fn FirstLaunch() -> Element {
                         Step::Ratings => rsx! { Ratings {} },
                         Step::Platforms => rsx! { PickPlatforms {} },
                         Step::Search => rsx! { Search {} },
+                        Step::Backloggd => rsx! { CopyRatings {} },
+                        Step::BackloggdCheck => rsx! { div { key: "{step:?}", class: "g-step wide", CheckStep {} } },
                         Step::Steam => rsx! { LinkSteam {} },
                         Step::SteamGames | Step::SteamHours => rsx! { PickSteam {} },
                         Step::Done => rsx! { Done {} },
@@ -361,6 +389,22 @@ fn Search() -> Element {
 }
 
 #[component]
+fn CopyRatings() -> Element {
+    let state = use_context::<AppState>();
+    let guide = use_context::<Guide>();
+    if state.config.read().has_igdb_credentials() {
+        return rsx! { div { class: "g-step", CopyStep {} } };
+    }
+    rsx! {
+        div { class: "g-step",
+            Heading { text: "Bring your ratings from Backloggd" }
+            p { class: "g-lead", "Games from Backloggd get their covers and names from game search, so connect that first." }
+            button { class: "btn pri lg", style: "margin-top: 24px", onclick: move |_| guide.go(Step::Search), "Connect game search" }
+        }
+    }
+}
+
+#[component]
 fn LinkSteam() -> Element {
     let state = use_context::<AppState>();
     let guide = use_context::<Guide>();
@@ -510,7 +554,9 @@ fn Done() -> Element {
     let connected = state.config.read().has_igdb_credentials();
     let linked = import.is_open();
     let Outcome { added, filled, .. } = (guide.steam)();
+    let rated = (guide.backloggd)();
     let steam = match (added, filled) {
+        (0, m) if m > 0 => format!("Hours filled in for {}", count_text(m)),
         (0, _) if linked => "Linked, no games added".to_string(),
         (0, _) if connected => "Not linked".to_string(),
         (0, _) => "Needs game search first".to_string(),
@@ -562,6 +608,21 @@ fn Done() -> Element {
                         button { class: "btn", onclick: move |_| guide.go(Step::Search), "Connect" }
                     }
                 }
+                div { class: "g-row",
+                    dt { "Backloggd" }
+                    dd {
+                        if rated > 0 {
+                            "{count_text(rated)} added"
+                        } else if connected {
+                            span { class: "soft", "No games brought over" }
+                        } else {
+                            span { class: "soft", "Needs game search first" }
+                        }
+                    }
+                    if rated == 0 && connected {
+                        button { class: "btn", "aria-label": "Set up Backloggd", onclick: move |_| guide.go(Step::Backloggd), "Set up" }
+                    }
+                }
                 if plays_on_pc(state) {
                     div { class: "g-row",
                         dt { "Steam" }
@@ -586,22 +647,26 @@ fn Foot() -> Element {
     let state = use_context::<AppState>();
     let guide = use_context::<Guide>();
     let import = use_context::<Import>();
+    let ratings = use_context::<super::backloggd::Import>();
     let step = (guide.step)();
     let connected = state.config.read().has_igdb_credentials();
     let linked = import.is_open();
     let pc = plays_on_pc(state);
     let picked = state.platforms().list.len();
     let checked = import.picks.read().len();
-    let saving = (import.saving)();
+    let saving = (import.saving)() || (ratings.saving)();
     let steam = (guide.steam)();
-    // Steam's three pages share one box.
-    let here = move |to: Step| to == step || (to == Step::Steam && step.is_steam());
+    let (copied, rated, reading) = (ratings.count(), (guide.backloggd)(), (ratings.busy)());
+    let to_add = ratings.picks.read().len();
+    // The pages for one place share a box.
+    let here = move |to: Step| to == step || (to == Step::Steam && step.is_steam()) || (to == Step::Backloggd && step.is_backloggd());
     let left = |s: Step| s != step && guide.seen.read().contains(&s);
 
     let mut boxes = vec![
         (Step::Ratings, "Ratings", 0, "#c98a12", left(Step::Ratings), rating_name(state.rating_display()).to_string()),
         (Step::Platforms, "Platforms", 1, "#c8474f", picked > 0 && left(Step::Platforms), format!("{picked} picked")),
         (Step::Search, "Game search", 2, "#4b63d8", connected, "Connected".to_string()),
+        (Step::Backloggd, "Backloggd", 4, "#8a4fc0", copied + rated > 0, if copied > 0 { format!("{} read", count_text(copied)) } else { count_text(rated) }),
     ];
     if pc {
         let note = if steam.added > 0 { count_text(steam.added) } else { "Linked".to_string() };
@@ -612,15 +677,19 @@ fn Foot() -> Element {
         Step::Platforms => picked == 0,
         Step::Search => !connected,
         Step::Steam => true,
-        Step::SteamGames => checked == 0,
+        Step::SteamGames => checked == 0 && !import.has_hours(),
+        Step::Backloggd => copied == 0,
+        Step::BackloggdCheck => to_add == 0,
         _ => false,
     };
     let next = match step {
-        Step::Done if steam.added > 0 => "See your shelves".to_string(),
+        Step::Done if steam.added + rated > 0 => "See your shelves".to_string(),
         Step::Done => "Add your first game".to_string(),
         Step::Search if later => "Do this later".to_string(),
         Step::Steam => "Not now".to_string(),
-        Step::SteamGames if checked > 0 && import.has_hours() => "Next: hours".to_string(),
+        Step::Backloggd if copied > 0 => "Next: check them".to_string(),
+        Step::BackloggdCheck => ratings.last_button(),
+        Step::SteamGames if import.has_hours() => if checked > 0 { "Next: hours" } else { "Skip to hours" }.to_string(),
         Step::SteamGames if checked > 0 => import.last_button(),
         Step::SteamHours => import.last_button(),
         _ if later => "Skip for now".to_string(),
@@ -630,11 +699,16 @@ fn Foot() -> Element {
         Step::Welcome => guide.go(Step::Ratings),
         Step::Ratings => guide.go(Step::Platforms),
         Step::Platforms => guide.go(Step::Search),
-        Step::Search if pc && connected => guide.go_steam(import),
+        Step::Search if connected => guide.go(Step::Backloggd),
         Step::Search | Step::Steam => guide.go(Step::Done),
-        Step::SteamGames if checked == 0 => guide.go(Step::Done),
+        Step::Backloggd if copied > 0 => guide.go(Step::BackloggdCheck),
+        Step::BackloggdCheck if to_add > 0 => guide.add_ratings(state, ratings, import),
+        Step::Backloggd | Step::BackloggdCheck if !connected => guide.go(Step::Done),
+        Step::Backloggd | Step::BackloggdCheck => guide.after_ratings(state, import),
         Step::SteamGames if import.has_hours() => guide.go(Step::SteamHours),
+        Step::SteamGames if checked == 0 => guide.go(Step::Done),
         Step::SteamGames | Step::SteamHours => guide.add_games(state, import),
+        Step::Done if rated > 0 => end(state, None),
         Step::Done if steam.added > 0 => {
             end(state, None);
             steam.show(state);
@@ -646,12 +720,16 @@ fn Foot() -> Element {
         Step::Platforms => guide.go(Step::Ratings),
         Step::Search => guide.go(Step::Platforms),
         Step::Done if pc && connected => guide.go_steam(import),
-        Step::Steam | Step::SteamGames | Step::Done => guide.go(Step::Search),
+        Step::Backloggd => guide.go(Step::Search),
+        Step::BackloggdCheck => guide.go(Step::Backloggd),
+        Step::Done if !connected => guide.go(Step::Search),
+        Step::Steam | Step::SteamGames | Step::Done => guide.go(Step::Backloggd),
         Step::SteamHours => guide.go(Step::SteamGames),
     };
     let hint = match step {
         Step::Done => "",
-        Step::SteamHours => "Nothing is added until you press the last button.",
+        Step::Backloggd => "You can also do this later in Settings.",
+        Step::BackloggdCheck | Step::SteamHours => "Nothing is added until you press the last button.",
         Step::Search if !connected => "Without it, you can still add games by hand.",
         _ => "You can change this later in Settings.",
     };
@@ -668,6 +746,7 @@ fn Foot() -> Element {
                             (false, true) => "g-box now-on",
                             (false, false) => "g-box todo",
                         },
+                        "aria-label": if done { "{name}, {note}" } else { "{name}" },
                         "aria-current": if here(to) { Some("step") } else { None },
                         disabled: saving,
                         onclick: move |_| match to {
@@ -694,7 +773,7 @@ fn Foot() -> Element {
                     span { class: "soft", "{hint}" }
                 }
                 button { class: "btn plain lg", disabled: saving, onclick: go_back, "Back" }
-                button { class: if later { "btn lg" } else { "btn pri lg" }, disabled: saving, onclick: go_next, "{next}" }
+                button { class: if later { "btn lg" } else { "btn pri lg" }, disabled: saving || (reading && step == Step::Backloggd), onclick: go_next, "{next}" }
             }
         }
     }
@@ -901,12 +980,13 @@ fn picture(svg: &[u8]) -> String {
 }
 
 /// What's on the boxes along the bottom, one per step.
-static ICONS: LazyLock<[String; 4]> = LazyLock::new(|| {
+static ICONS: LazyLock<[String; 5]> = LazyLock::new(|| {
     [
         picture(include_bytes!("../../assets/guide/step1.svg")),
         picture(include_bytes!("../../assets/guide/step2.svg")),
         picture(include_bytes!("../../assets/guide/step3.svg")),
         picture(include_bytes!("../../assets/guide/step4.svg")),
+        picture(include_bytes!("../../assets/guide/step5.svg")),
     ]
 });
 
@@ -974,14 +1054,6 @@ fn icon_check() -> Element {
     rsx! {
         svg { width: "17", height: "17", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "3.2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
             path { d: "m5 13 5 5 9-11" }
-        }
-    }
-}
-
-fn icon_out() -> Element {
-    rsx! {
-        svg { width: "17", height: "17", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2.2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
-            path { d: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" }
         }
     }
 }

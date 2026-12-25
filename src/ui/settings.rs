@@ -321,6 +321,7 @@ pub fn SettingsView() -> Element {
                     }
                 }
                 super::steam::SteamSection {}
+                super::backloggd::BackloggdSection {}
                 section { class: "set",
                     div {
                         h3 { "Something not working?" }

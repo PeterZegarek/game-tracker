@@ -209,6 +209,21 @@ pub async fn times_to_beat(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<
     Ok(rows.into_iter().map(|r| (r.game_id, r.times)).collect())
 }
 
+/// Games by their IGDB ids. The ones it doesn't know are left out.
+pub async fn games(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<SearchResult>, String> {
+    let mut found = Vec::new();
+    for ids in igdb_ids.chunks(500) {
+        let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+        let query = format!(
+            "fields name, first_release_date, cover.image_id, platforms.abbreviation, platforms.name; \
+             where id = ({}); limit 500;",
+            ids.join(",")
+        );
+        found.extend(post::<Vec<RawGame>>(creds, "games", query).await?.into_iter().map(SearchResult::from));
+    }
+    Ok(found)
+}
+
 /// Steam in IGDB's list of stores.
 const STEAM: i64 = 1;
 
