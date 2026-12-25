@@ -73,8 +73,16 @@ pub fn remove_old(old: &Path, copied: &Copied) -> usize {
     failed
 }
 
+/// The full path, also for a folder that isn't there yet. Windows writes full
+/// paths differently, so two can only be compared when both are full.
 fn real(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => real(parent).join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// Checks the copy opens and holds the same number of games.
