@@ -10,6 +10,7 @@ mod igdb;
 mod platforms;
 mod ranks;
 mod relocate;
+mod report;
 mod share;
 mod shelf;
 mod steam;

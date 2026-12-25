@@ -158,7 +158,8 @@ impl AppState {
     }
 
     pub fn error(self, text: impl Into<String>) {
-        self.show(text.into(), true, 8);
+        // Long enough to read it and press Report.
+        self.show(text.into(), true, 12);
     }
 
     /// Shows a message at the bottom that closes by itself after `seconds`
@@ -191,9 +192,20 @@ impl AppState {
         let mut config = self.config.peek().clone();
         change(&mut config);
         if let Err(e) = config.save() {
-            self.error(format!("Could not save settings: {e}"));
+            self.error(e);
         }
         self.config.set(config);
+    }
+
+    /// Opens the browser on a new issue. See report.rs.
+    pub fn report(self, error: Option<String>) {
+        let config = self.config.peek().clone();
+        // It outlives the message it came from, and stays off the window's thread.
+        dioxus::dioxus_core::spawn_forever(async move {
+            if let Ok(url) = tokio::task::spawn_blocking(move || crate::report::issue_url(&config, error.as_deref())).await {
+                open_in_browser(&url);
+            }
+        });
     }
 
     /// Runs a database write, then refreshes the views.
@@ -482,6 +494,17 @@ fn ToastView() -> Element {
     rsx! {
         div { class, onclick: move |_| state.toast.set(None),
             span { "{toast.text}" }
+            if toast.is_error {
+                button {
+                    class: "toast-do",
+                    onclick: move |e| {
+                        e.stop_propagation();
+                        state.toast.set(None);
+                        state.report(Some(toast.text.clone()));
+                    },
+                    "Report"
+                }
+            }
             span { class: "toast-close", "×" }
         }
     }

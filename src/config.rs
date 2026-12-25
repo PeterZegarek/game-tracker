@@ -90,11 +90,12 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<(), String> {
+        let failed = |e: std::io::Error| format!("Could not save settings: {e}");
         let path = Self::config_file().ok_or("Could not find a config folder on this system")?;
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(parent).map_err(failed)?;
         }
-        std::fs::write(path, self.to_json()?).map_err(|e| e.to_string())
+        std::fs::write(path, self.to_json()?).map_err(failed)
     }
 
     /// The chosen data folder, or Documents/GameTracker if none was chosen yet.

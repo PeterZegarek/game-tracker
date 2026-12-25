@@ -321,6 +321,18 @@ pub fn SettingsView() -> Element {
                     }
                 }
                 super::steam::SteamSection {}
+                section { class: "set",
+                    div {
+                        h3 { "Something not working?" }
+                        p { class: "soft set-note", "Report a problem or suggest something. This opens GitHub in your browser, where you need a free account." }
+                    }
+                    div {
+                        div { class: "row",
+                            button { class: "btn", onclick: move |_| state.report(None), "Report an issue" }
+                        }
+                        p { class: "soft steam-line", "Fills in your app and Windows version. Your games and keys are never included, and nothing is sent until you submit it." }
+                    }
+                }
             }
         }
     }
