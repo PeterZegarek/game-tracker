@@ -17,7 +17,7 @@ const API_URL: &str = "https://api.igdb.com/v4";
 
 /// The search server. Copies of the app that are out keep asking here, so
 /// this address and what it answers can't change.
-const RELAY_URL: &str = "https://game-search.invalid/v1";
+const RELAY_URL: &str = "https://game-tracker.pulsarr.workers.dev/v1";
 /// Where covers come from. Reaching it tells a server that's down from a
 /// computer that's offline.
 const COVERS_URL: &str = "https://images.igdb.com/";
