@@ -289,7 +289,9 @@ section:has(> .redraw) > .bd { display: none; }
 div.opt { flex-wrap: wrap; }
 .opt + .opt { border-top: 1.5px solid #ffffff1f; }
 button.opt:hover { background: #ffffff0d; }
-button.opt:last-child { border-radius: 0 0 24px 24px; }
+/* The hover and the focus ring follow the box's corners, also with only one in it. */
+button.opt:first-child { border-top-left-radius: 24px; border-top-right-radius: 24px; }
+button.opt:last-child { border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
 button.opt:focus-visible { outline-offset: -3px; }
 .opt b { display: block; font-size: 17px; font-weight: 700; }
 .opt .soft { display: block; margin-top: 3px; line-height: 1.4; }
@@ -522,7 +524,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .g-eg { display: flex; align-items: center; gap: 8px; font-size: 32px; font-weight: 900; line-height: 1; }
 .g-eg img { width: 58px; height: 58px; }
 .g-opt { margin-top: 12px; border-radius: 24px; background: #ffffff0f; box-shadow: inset 0 0 0 1.5px #ffffff24; }
-.g-opt button.opt { border-radius: 24px; }
 .g .sample { margin: 0; }
 .g .sample .line { height: 140px; padding: 30px 22px 0; gap: 30px 14px; overflow: clip; }
 .g .sample .k { margin: 0; }
