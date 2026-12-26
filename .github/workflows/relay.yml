@@ -1,0 +1,56 @@
+# Puts the game search server (relay/) on Cloudflare and asks it real questions.
+# Run it from the Actions tab after changing relay/. Needs two repository
+# secrets: CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN. The Twitch keys are
+# not here, they are pasted in on Cloudflare's website.
+name: Game search server
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Put this version up (off only checks what's already running)
+        type: boolean
+        default: true
+      address:
+        description: Its address, like https://game-tracker.example.workers.dev (empty skips the check)
+        type: string
+      flood:
+        description: Also flood it on purpose. Uses about 400 of the day's 100,000 requests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Two at once could leave the older version up.
+concurrency: relay
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      # See windows-installer.yml for why this isn't actions/checkout.
+      - name: Check out
+        working-directory: .
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Put it on Cloudflare
+        if: inputs.deploy
+        run: npm run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Ask it real questions
+        if: inputs.address
+        run: node check.mjs "$ADDRESS" ${{ inputs.flood && '--flood' || '' }}
+        env:
+          ADDRESS: ${{ inputs.address }}

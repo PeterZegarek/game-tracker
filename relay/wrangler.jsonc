@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "game-tracker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Repeat questions are answered by Cloudflare's cache, without asking IGDB.
+  "cache": { "enabled": true },
+  // No record of what people search for.
+  "observability": { "enabled": false },
+  // Pasted in on Cloudflare's website (Settings > Variables and Secrets), never
+  // kept here: TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET.
+  "durable_objects": { "bindings": [{ "name": "IGDB", "class_name": "Igdb" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Igdb"] }],
+  // Per address, counted separately in each Cloudflare location.
+  "ratelimits": [{ "name": "PER_ADDRESS", "namespace_id": "1", "simple": { "limit": 40, "period": 10 } }]
+}
