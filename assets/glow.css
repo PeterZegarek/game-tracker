@@ -252,6 +252,11 @@ section:has(> .redraw) > .bd { display: none; }
 .add-cab { margin-top: 26px; border-radius: 44px; }
 .add-results { display: grid; grid-template-columns: repeat(auto-fill, 160px); justify-content: space-between; gap: 26px 20px; padding: 40px clamp(20px, 3vw, 40px) 26px; min-height: 250px; align-items: flex-start; }
 .add-empty { grid-column: 1 / -1; align-self: center; font-size: 17px; }
+/* In place of the results when search is down. */
+.add-down { grid-column: 1 / -1; align-self: center; max-width: 62ch; }
+.add-down h2 { font-size: 26px; }
+.add-down p { margin: 10px 0 0; font-size: 17px; line-height: 1.5; color: #cfccd8; text-wrap: pretty; }
+.add-down .row { margin-top: 20px; }
 .add-item { width: 160px; }
 .add-stand { display: flex; align-items: flex-end; height: 184px; }
 .add-name { margin-top: 14px; font-size: 15px; font-weight: 700; line-height: 1.3; }
@@ -337,6 +342,7 @@ button.opt:focus-visible { outline-offset: -3px; }
 .fold .keys { gap: 14px; }
 .fold .keys + .row { margin-top: 14px; }
 .fold > .soft { font-size: 15px; margin: 12px 0 0; line-height: 1.45; }
+.fold > .lead { margin: 0 0 14px; }
 .fold > ol { padding-left: 20px; }
 /* Platforms keep their colors, as small tags. */
 .tags { list-style: none; margin: 9px 0 2px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -680,7 +686,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .duel-foot .mini-cab { width: min(1000px, 100%); border-radius: 30px; }
 .duel-foot .line { min-height: 118px; padding: 22px 22px 0 28px; }
 .duel-foot .slab { padding: 0 28px; min-height: 44px; }
-.done-line { min-height: 226px; padding: 46px 24px 0 36px; flex-wrap: wrap; gap: 26px 16px; }
+.done-line { min-height: 226px; padding: 46px 24px 0 36px; gap: 16px; }
 .done-box { position: relative; }
 .moved { position: absolute; z-index: 3; left: 50%; bottom: 8px; transform: translateX(-50%); white-space: nowrap; padding: 4px 10px; border-radius: 13px; font-size: 14px; font-weight: 800; background: #fff; color: #0f0e11; }
 .moved.down { background: #0f0e11e0; color: #fff; box-shadow: inset 0 0 0 1.5px #ffffff70; }
@@ -698,6 +704,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .news .slab b { font-size: 32px; }
 .news .slab b:has(.news-year) { font-size: 22px; }
 .news .slab { min-height: 54px; padding: 0 34px; --lip: #ffffffb0; background: #ffffff17; }
+.news.wide { grid-column: 1 / -1; }
+.news.wide > p { max-width: 68ch; }
 .news h3 { font-size: 28px; font-weight: 900; margin: 24px 0 8px; }
 .news > p { font-size: 17px; line-height: 1.5; margin: 0 0 18px; max-width: 52ch; text-wrap: pretty; }
 .news > .row { margin-top: auto; }

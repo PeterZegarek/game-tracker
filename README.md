@@ -18,22 +18,6 @@ Scores can show as **1 to 10**, **stars** or **ranks**. You can switch any time 
 
 The games, scores and hours in these pictures are examples.
 
-## Searching for games needs your own free Twitch keys
-
-Game search and covers come from IGDB, which uses Twitch accounts.
-Without keys you can still add games by hand. The app walks you through this the first
-time it opens, and again under **How to get keys** in Settings.
-
-1. Sign in at <https://dev.twitch.tv/console/apps> with a Twitch account (it's free).
-   Twitch only lets you register an app once two-factor sign-in is turned on for your
-   account, in Twitch › Settings › Security and Privacy.
-2. Choose **Register Your Application**. Any name works. For the OAuth Redirect URL enter
-   `https://localhost` (it's never used), pick any category, and choose **Confidential**.
-3. Open the app you made, copy its **Client ID**, then press **New Secret** and copy the secret.
-4. In Game Tracker, open **Settings › Games and accounts**, paste both and press **Save and test**.
-
-The keys stay in a settings file on your PC (`%APPDATA%\GameTracker\config\config.json`).
-
 ## Installing
 
 Download `GameTracker_x.y.z_x64-setup.exe` from **Releases** and run it. Pick the folder
@@ -50,6 +34,17 @@ unless you move it in Settings), with dated copies from the **Back up** button.
 Only game searches and covers go online, plus Steam hours if you link Steam. Each time it
 opens, the app also asks GitHub whether there's a newer version.
 
+### How game search works
+
+Games and covers come from [IGDB](https://www.igdb.com). The app asks through a small server
+of its own, whose code is in [relay/](relay). It only gets what you search for, or the ids of
+games to look up, and keeps no record of it. It never sees your scores, hours or thoughts.
+
+If you'd rather not use it, add your own free Twitch keys under **Settings › Games and
+accounts › Use your own keys**, where **How to get keys** walks you through it. The app then
+goes straight to IGDB. Your keys stay in a settings file on your PC
+(`%APPDATA%\GameTracker\config\config.json`).
+
 ### Updates
 
 When there is one, an **Update** button shows up at the top. Press it and the app backs up
@@ -59,7 +54,7 @@ accepts updates signed by the author's key. New versions are tried out first, an
 
 ### Coming from Backloggd (optional)
 
-**Backloggd ratings**, in **Settings › Games and accounts**, brings in the games you rated there. Backloggd has no export,
+**Backloggd**, in **Settings › Games and accounts**, brings in the games you rated there. Backloggd has no export,
 so you open your games page in your browser and copy it (Ctrl+A, Ctrl+C), and the app reads the
 ratings from the copy. It only looks at the clipboard while that page of the app is open, never
 opens Backloggd itself, and leaves games that are already here as they are.
@@ -70,8 +65,9 @@ opens Backloggd itself, and leaves games that are already here as they are.
 you check, and keeps their hours up to date. It needs your own Steam Web API key and your
 profile link. The key, your Steam id and your profile name are kept in the settings file on
 your PC. Each time the app opens it asks Steam for your games and playtime, and saves the
-totals with your games. Your games are matched through IGDB, by their Steam ids. Nothing is sent anywhere else, and **Unlink** removes the key,
-the id and the name. Game Tracker isn't made or endorsed by Valve.
+totals with your games. To match your games, their Steam ids are
+looked up in IGDB the same way a search is, without your account or your hours. **Unlink**
+removes the key, the id and the name. Game Tracker isn't made or endorsed by Valve.
 
 Game info and covers come from [IGDB](https://www.igdb.com).
 

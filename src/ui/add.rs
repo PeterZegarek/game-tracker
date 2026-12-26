@@ -35,7 +35,9 @@ pub fn AddGame() -> Element {
     let mut owned_on = use_signal(Vec::<i64>::new);
     let mut manual_title = use_signal(String::new);
 
-    let has_credentials = state.config.read().has_igdb_credentials();
+    // Why the search server can't be asked. It stays while typing on, until a
+    // search works.
+    let mut down = use_signal(|| None::<igdb::Error>);
     let _ = (state.revision)();
     let platforms = state.platforms();
     let mut close = move || state.modal.set(None);
@@ -43,7 +45,7 @@ pub fn AddGame() -> Element {
 
     // Searches as you type: waits for a short pause, and drops answers that
     // arrive after a newer search started. One search is one IGDB request,
-    // so this stays well under IGDB's 4 requests a second.
+    // so this stays well under the 4 a second it takes.
     let mut generation = use_signal(|| 0u64);
     let mut run_search = move |delay_ms: u64| {
         *generation.write() += 1;
@@ -70,12 +72,18 @@ pub fn AddGame() -> Element {
             searching.set(false);
             match found {
                 Ok(found) => {
+                    down.set(None);
                     results.set(found);
                     searched.set(true);
                 }
-                Err(message) => {
+                Err(e @ (igdb::Error::Limit(_) | igdb::Error::Down | igdb::Error::Offline)) => {
+                    results.set(Vec::new());
                     searched.set(false);
-                    state.error(message);
+                    down.set(Some(e));
+                }
+                Err(e) => {
+                    searched.set(false);
+                    state.error(e);
                 }
             }
         });
@@ -134,7 +142,9 @@ pub fn AddGame() -> Element {
     }
     let picked = pending().and_then(|p| p.game.igdb_id);
     let typed = query().trim().to_string();
+    let down = down().filter(|_| rows.is_empty() && typed.chars().count() >= 2);
     let count = match rows.len() {
+        0 if down.is_some() && !searching() => "Not searched".to_string(),
         0 if searching() => "Searching…".to_string(),
         0 if searched() => "No results".to_string(),
         0 => "No results yet".to_string(),
@@ -148,9 +158,7 @@ pub fn AddGame() -> Element {
     } else {
         "Show all platforms".to_string()
     };
-    let empty_text = if !has_credentials {
-        "Searching the catalog needs your IGDB keys, which you add in Settings. You can still add a game by hand below.".to_string()
-    } else if typed.chars().count() < 2 {
+    let empty_text = if typed.chars().count() < 2 {
         "Type a title and the boxes show up here.".to_string()
     } else if searched() && hidden > 0 {
         "Nothing on your platforms.".to_string()
@@ -188,7 +196,6 @@ pub fn AddGame() -> Element {
                         input {
                             "aria-label": "Search for a game",
                             placeholder: "Search by title",
-                            disabled: !has_credentials,
                             value: "{query}",
                             onmounted: |e| async move { let _ = e.set_focus(true).await; },
                             oninput: move |e| {
@@ -207,7 +214,9 @@ pub fn AddGame() -> Element {
                 }
                 div { class: "mini-cab add-cab",
                     div { class: "add-results",
-                        if rows.is_empty() {
+                        if let Some(why) = &down {
+                            SearchDown { why: why.clone(), retry: move |_| run_search(0) }
+                        } else if rows.is_empty() {
                             p { class: "add-empty", "{empty_text}" }
                         }
                         for (result, playable) in rows {
@@ -272,14 +281,14 @@ pub fn AddGame() -> Element {
                     }
                     div { class: "slab add-slab",
                         span { "{count}" }
-                        if has_credentials {
+                        if down.is_none() {
                             button { class: "btn plain", "aria-pressed": "{show_all()}", onclick: move |_| show_all.toggle(), "{all_text}" }
                         }
                     }
                 }
 
                 div { class: "row add-hand",
-                    span { class: "soft", "Not in the catalog?" }
+                    span { class: "soft", if down.is_some() { "Can’t wait?" } else { "Not in the catalog?" } }
                     if typed.chars().count() >= 2 {
                         button { class: "btn", onclick: move |_| add_by_hand(query()), "Add \u{201c}{typed}\u{201d} by hand" }
                     } else {
@@ -383,6 +392,40 @@ const reach = () => {
   if (under > 0) ov.scrollBy({ top: under, behavior: still ? 'instant' : 'smooth' });
 };
 reach();";
+
+/// Where the results would be, when nothing can be searched.
+#[component]
+fn SearchDown(why: igdb::Error, retry: EventHandler) -> Element {
+    let state = use_context::<AppState>();
+    let (title, text) = match why {
+        igdb::Error::Limit(until) => (
+            format!("Game search is back at {}", igdb::clock(until)),
+            "It has reached its limit for today. Your shelves still work, and you can add this one by hand without a cover.",
+        ),
+        igdb::Error::Offline => (
+            "You seem to be offline".to_string(),
+            "Game search needs the internet. Your shelves still work, and you can add this one by hand without a cover.",
+        ),
+        _ => (
+            "Game search isn’t answering".to_string(),
+            "Your internet is fine, the app’s search server is down. Your shelves still work. Try again in a while, or add this one by hand without a cover.",
+        ),
+    };
+    rsx! {
+        div { class: "add-down", role: "status",
+            h2 { "{title}" }
+            p { "{text}" }
+            div { class: "row",
+                if !matches!(why, igdb::Error::Limit(_)) {
+                    button { class: "btn pri", onclick: move |_| retry.call(()), "Try again" }
+                }
+                if why != igdb::Error::Offline {
+                    button { class: "btn", onclick: move |_| state.open_own_keys(), "Use your own keys" }
+                }
+            }
+        }
+    }
+}
 
 /// A game that isn't added yet, so it can be drawn as a box. The real color
 /// comes once it's added.

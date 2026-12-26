@@ -212,14 +212,24 @@ pub fn could_follow(game: &Game) -> bool {
 }
 
 /// Finds Steam's totals for the games in the app. Known matches don't need
-/// IGDB, so they still count when it can't be reached; its error comes along.
-async fn match_games(creds: &Credentials, library: &[Game], owned: &[SteamGame]) -> (Vec<Total>, Result<(), String>) {
-    let new: Vec<i64> = library.iter().filter(|g| can_follow(g) && g.steam_appid.is_none()).filter_map(|g| g.igdb_id).collect();
-    let (listed, asked) = match igdb::steam_ids(creds, &new).await {
-        Ok(listed) => (listed, Ok(())),
-        Err(e) => (Vec::new(), Err(e)),
-    };
-    (totals(library, owned, &listed, can_follow), asked)
+/// IGDB, so they still count when it can't be reached. It's only asked about
+/// games it wasn't asked about lately, which is none on most days.
+async fn match_games(creds: &Credentials, db: &Db, owned: &[SteamGame]) -> Result<Vec<Total>, String> {
+    let library = db.all()?;
+    let known = db.steam_lookups()?;
+    let new: Vec<i64> = library
+        .iter()
+        .filter(|g| can_follow(g) && g.steam_appid.is_none())
+        .filter_map(|g| g.igdb_id)
+        .filter(|id| !known.iter().any(|(k, _)| k == id))
+        .collect();
+    let mut listed: Vec<(i64, i64)> = known.iter().flat_map(|(id, appids)| appids.iter().map(|a| (*id, *a))).collect();
+    // A failed match is tried again next time.
+    if let Ok(found) = igdb::steam_ids(creds, &new).await {
+        db.save_steam_lookups(&new, &found)?;
+        listed.extend(found);
+    }
+    Ok(totals(&library, owned, &listed, can_follow))
 }
 
 /// `listed` holds (IGDB id, Steam app id). A game can have several, such as an
@@ -239,13 +249,13 @@ fn totals(library: &[Game], owned: &[SteamGame], listed: &[(i64, i64)], follows:
         .collect()
 }
 
+/// How the errors start that only time helps with.
+pub const NO_MATCHES: &str = "Steam answered, but game search";
+
 /// Checks the key and profile and looks up the games, without saving anything.
 pub async fn link(key: String, profile: String, creds: Credentials, db: Db) -> Result<Link, String> {
     if key.trim().is_empty() || profile.trim().is_empty() {
         return Err("Paste both your key and your profile link.".into());
-    }
-    if creds.client_id.trim().is_empty() || creds.client_secret.trim().is_empty() {
-        return Err("Games are matched through IGDB, so add its keys above first.".into());
     }
     let key = key.trim().to_string();
     let steam_id = steam_id(&key, &profile).await?;
@@ -264,8 +274,11 @@ pub async fn look_again(key: String, steam_id: String, name: String, creds: Cred
 /// app and the rest.
 async fn sort_out(link: Link, creds: &Credentials, db: &Db) -> Result<Link, String> {
     let appids: Vec<i64> = link.games.iter().map(|g| g.appid).collect();
-    let catalog =
-        igdb::games_on_steam(creds, &appids).await.map_err(|e| format!("Steam answered, but IGDB couldn't match the games: {e}"))?;
+    let catalog = igdb::games_on_steam(creds, &appids).await.map_err(|e| match e {
+        igdb::Error::Limit(until) => format!("{NO_MATCHES} is down until {}, so its games can’t be matched yet.", igdb::clock(until)),
+        igdb::Error::Down => format!("{NO_MATCHES} isn’t answering, so its games can’t be matched yet."),
+        e => format!("Steam answered, but its games couldn’t be matched. {e}"),
+    })?;
     let library = db.all()?;
     let listed: Vec<(i64, i64)> = catalog.iter().map(|(appid, game)| (game.igdb_id, *appid)).collect();
     let totals = totals(&library, &link.games, &listed, could_follow);
@@ -329,8 +342,7 @@ fn split(library: &[Game], owned: &[SteamGame], catalog: &[(i64, SearchResult)])
 /// The regular check: asks Steam and works out the totals to save.
 pub async fn check(key: &str, steam_id: &str, creds: &Credentials, db: &Db) -> Result<(Vec<SteamGame>, Vec<Total>), String> {
     let games = owned_games(key, steam_id).await?;
-    // A failed match is tried again next time; the known ones are fine.
-    let (totals, _) = match_games(creds, &db.all()?, &games).await;
+    let totals = match_games(creds, db, &games).await?;
     Ok((games, totals))
 }
 

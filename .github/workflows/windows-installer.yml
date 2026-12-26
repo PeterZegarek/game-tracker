@@ -125,8 +125,12 @@ jobs:
             installer-out/update.json
             installer-out/update.json.sig
           body: |
-            **Installing:** run the setup file and pick a folder. Windows will warn that it doesn't recognize the app, because the installer isn't signed. Choose **More info**, then **Run anyway**. From 0.7.0 on, the app offers newer versions itself with an **Update** button.
+            **New in 1.0:**
+            - Game search works from the start. No more Twitch keys, unless you'd rather use your own.
+            - Years: see your rankings one year at a time. A finish date sets the year, or just pick one.
+            - Which is better?: put a crowded shelf in order by picking between two games at a time.
+            - What's new: a page that shows once after a big update, and any time from Settings.
 
-            **Searching for games** needs your own free Twitch keys. Sign in at https://dev.twitch.tv/console/apps (Twitch asks you to turn on two-factor sign-in first), register an app with the redirect URL `https://localhost` and type Confidential, then paste its Client ID and a new secret into the app. It walks you through this the first time it opens. Without keys you can still add games by hand.
+            **Installing:** run the setup file and pick a folder. Windows will warn that it doesn't recognize the app, because the installer isn't signed. Choose **More info**, then **Run anyway**. From 0.7.0 on, the app offers newer versions itself with an **Update** button.
 
             Your games stay on your own PC; only game searches and covers go online, plus Steam hours if you link Steam (optional, in **Settings › Games and accounts**) and a check for newer versions. Game info and covers come from [IGDB](https://www.igdb.com).

@@ -119,6 +119,19 @@ pub fn Duel(score: i64, entrant: Option<Game>, on_place: Option<EventHandler<Opt
                 .filter_map(|(at, id)| Some((find(*id)?.clone(), list.iter().position(|x| x == id)? as i64 - at as i64)))
                 .collect();
             let moved = shown.iter().any(|(_, by)| *by != 0);
+            // On as many shelves as they need.
+            let room = width.min(1120.0) - 150.0;
+            let mut rows: Vec<Vec<(Game, i64)>> = Vec::new();
+            let mut x = f64::MAX;
+            for (game, by) in shown.iter().cloned() {
+                let w = shelf::spine_width(hours_of(&game)) + shelf::cover_width(160.0) + 16.0;
+                if x + w > room {
+                    rows.push(Vec::new());
+                    x = 0.0;
+                }
+                x += w;
+                rows.last_mut().unwrap().push((game, by));
+            }
             let color = shown.first().map(|(g, _)| color_of(g)).unwrap_or_default();
             let n = picks.read().len();
             let summary = match sorted {
@@ -154,22 +167,29 @@ pub fn Duel(score: i64, entrant: Option<Game>, on_place: Option<EventHandler<Opt
                         }
                         div { class: "mini-cab",
                             // Every box faces out, so each can show how far it moved.
-                            div { class: "line done-line",
-                                for (game, by) in shown.iter().cloned() {
-                                    div { key: "{game.id}", class: "done-box",
-                                        GameBox {
-                                            hours: hours_of(&game),
-                                            game,
-                                            height: 160.0,
-                                            spot: Spot { index: 0, front: true, flip: false },
-                                            kind: SpineHours::Mine,
-                                            margin: 0.0,
-                                            drag: false,
-                                            sample: true,
-                                        }
-                                        if by != 0 {
-                                            span { class: if by < 0 { "moved down" } else { "moved" },
-                                                if by > 0 { "Up {by}" } else { "Down {-by}" }
+                            for (r, row) in rows.iter().enumerate() {
+                                div { key: "{r}",
+                                    if r > 0 {
+                                        div { class: "strip" }
+                                    }
+                                    div { class: "line done-line",
+                                        for (game, by) in row.iter().cloned() {
+                                            div { key: "{game.id}", class: "done-box",
+                                                GameBox {
+                                                    hours: hours_of(&game),
+                                                    game,
+                                                    height: 160.0,
+                                                    spot: Spot { index: 0, front: true, flip: false },
+                                                    kind: SpineHours::Mine,
+                                                    margin: 0.0,
+                                                    drag: false,
+                                                    sample: true,
+                                                }
+                                                if by != 0 {
+                                                    span { class: if by < 0 { "moved down" } else { "moved" },
+                                                        if by > 0 { "Up {by}" } else { "Down {-by}" }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

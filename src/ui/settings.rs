@@ -1,4 +1,4 @@
-//! Visual options, data folder, backups, export, platforms and IGDB keys.
+//! Visual options, data folder, backups, export, platforms and accounts.
 
 use dioxus::prelude::*;
 
@@ -25,16 +25,17 @@ const TABS: [(Tab, &str, &str); 4] =
 pub fn SettingsView() -> Element {
     let state = use_context::<AppState>();
     // What the Games and accounts tab needs you for, if anything.
-    let needs = if !state.config.read().has_igdb_credentials() {
-        Some("game search needs your keys")
-    } else if state.keys_problem.read().is_some() {
-        Some("game search has a problem")
-    } else if state.steam.read().problem.is_some() {
-        Some("Steam has a problem")
-    } else {
-        None
-    };
+    let needs = state.steam.read().problem.is_some().then_some("Steam has a problem");
     let mut tab = use_signal(|| if needs.is_some() { Tab::Games } else { Tab::Look });
+    let mut own_keys = use_signal(|| false);
+    use_effect(move || {
+        let mut asked = state.own_keys;
+        if asked() {
+            asked.set(false);
+            tab.set(Tab::Games);
+            own_keys.set(true);
+        }
+    });
     let onkeydown = move |e: KeyboardEvent| {
         let at = TABS.iter().position(|(t, ..)| *t == tab()).unwrap_or_default();
         let to = match e.key() {
@@ -75,7 +76,7 @@ pub fn SettingsView() -> Element {
                     div { key: "{id}", class: "panel", id: "panel-{id}", role: "tabpanel", "aria-labelledby": "tab-{id}", hidden: tab() != this,
                         match this {
                             Tab::Look => rsx! { Look {} },
-                            Tab::Games => rsx! { Games {} },
+                            Tab::Games => rsx! { Games { own_keys } },
                             Tab::Data => rsx! { Data {} },
                             Tab::Help => rsx! { Help {} },
                         }
@@ -234,10 +235,9 @@ fn Look() -> Element {
 }
 
 #[component]
-fn Games() -> Element {
+fn Games(own_keys: Signal<bool>) -> Element {
     let mut state = use_context::<AppState>();
     let _ = (state.revision)();
-    let connected = state.config.read().has_igdb_credentials();
     let all = state.check(state.db().all()).unwrap_or_default();
     // (color, name, how many games are on it, used to own)
     let tags: Vec<(&str, String, String, bool)> = state
@@ -271,17 +271,17 @@ fn Games() -> Element {
                 },
                 None,
             )}
-            GameSearch {}
+            GameSearch { open: own_keys }
             super::steam::SteamRow {}
             {row(
                 rsx! { "Backloggd" },
                 rsx! {
                     span { class: "soft",
-                        if connected { "Brings in the games you rated there. Ratings already here stay." } else { "Brings in the games you rated there. Needs game search first." }
+                        "Brings in the games you rated there. Ratings already here stay."
                     }
                 },
                 rsx! {
-                    button { class: "btn", disabled: !connected, onclick: move |_| state.modal.set(Some(Modal::Backloggd)), "Import ratings" }
+                    button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Backloggd)), "Import ratings" }
                 },
                 None,
             )}
@@ -289,81 +289,99 @@ fn Games() -> Element {
     }
 }
 
-/// The IGDB keys.
+/// Game search works by itself. Keys of one's own are kept out of the way.
 #[component]
-fn GameSearch() -> Element {
-    let mut state = use_context::<AppState>();
-    let client_id = use_signal(|| state.config.peek().igdb_client_id.clone());
-    let client_secret = use_signal(|| state.config.peek().igdb_client_secret.clone());
+fn GameSearch(open: Signal<bool>) -> Element {
+    let state = use_context::<AppState>();
+    let mut client_id = use_signal(|| state.config.peek().igdb_client_id.clone());
+    let mut client_secret = use_signal(|| state.config.peek().igdb_client_secret.clone());
     let mut testing = use_signal(|| false);
-    let mut loaded = use_signal(|| None::<usize>);
-    let has_keys = state.config.read().has_igdb_credentials();
-    // Without working keys the fields are open from the start.
-    let open = use_signal(|| !has_keys || state.keys_problem.peek().is_some());
+    // What the last test said, or None before one.
+    let mut tested = use_signal(|| None::<Result<(), String>>);
     let mut show_help = use_signal(|| false);
+    // Counts up to empty the fields, which otherwise keep what was typed.
+    let mut cleared = use_signal(|| 0);
+    let has_keys = state.config.read().has_igdb_credentials();
+    let missing = client_id.read().trim().is_empty() || client_secret.read().trim().is_empty();
 
     let test = move |_| {
-        state.change_config(|c| {
-            c.igdb_client_id = client_id().trim().to_string();
-            c.igdb_client_secret = client_secret().trim().to_string();
-        });
-        let creds = state.credentials();
+        if testing() {
+            return;
+        }
+        let creds = igdb::Credentials { client_id: client_id().trim().to_string(), client_secret: client_secret().trim().to_string() };
         testing.set(true);
+        tested.set(None);
         spawn(async move {
-            // A successful platform fetch proves the keys work, and refreshes
-            // the platform list used by "add another platform".
-            let result = igdb::all_platforms(&creds).await.and_then(|list| {
-                state.db().cache_catalog_platforms(&list)?;
-                Ok(list.len())
-            });
-            loaded.set(result.as_ref().ok().copied());
-            state.keys_problem.set(result.err());
+            // Asking for the platforms proves the keys work. Only then are
+            // they saved, so a typo can't take search away.
+            let result = igdb::all_platforms(&creds).await.map_err(String::from).and_then(|list| state.db().cache_catalog_platforms(&list));
+            if result.is_ok() {
+                state.change_config(|c| {
+                    c.igdb_client_id = creds.client_id;
+                    c.igdb_client_secret = creds.client_secret;
+                });
+            }
+            tested.set(Some(result));
             testing.set(false);
         });
     };
+    let remove = move |_| {
+        state.change_config(|c| {
+            c.igdb_client_id.clear();
+            c.igdb_client_secret.clear();
+        });
+        client_id.set(String::new());
+        client_secret.set(String::new());
+        cleared += 1;
+        tested.set(None);
+        open.set(false);
+        state.notify("Your keys are gone from this computer");
+    };
 
-    let problem = (state.keys_problem)();
+    let trouble = igdb::trouble().filter(|_| !has_keys);
+    let about = match &trouble {
+        Some(igdb::Error::Limit(_)) => "It has reached its limit for today. Your shelves still work, and your own keys would bring it back now.",
+        Some(_) => "The app’s search server is down. Your shelves still work, and your own keys would bring it back now.",
+        None if has_keys => "Goes straight to IGDB with your own keys.",
+        None => "Finds games and covers on IGDB. Nothing to set up.",
+    };
     row(
         rsx! {
             "Game search"
-            if !has_keys {
-                span { class: "state off", "Needs your keys" }
-            } else if !testing() {
-                if problem.is_some() {
-                    span { class: "state off", "Keys didn’t work" }
-                } else {
-                    {all_good("Connected")}
+            match trouble {
+                Some(igdb::Error::Limit(until)) => rsx! { span { class: "state off", "Back at {igdb::clock(until)}" } },
+                Some(_) => rsx! { span { class: "state off", "Not answering" } },
+                None => all_good(if has_keys { "Using your keys" } else { "Ready" }),
+            }
+        },
+        rsx! { span { class: "soft", "{about}" } },
+        {
+            let text = if has_keys { "Your keys" } else { "Use your own keys" };
+            rsx! { Opener { text, open } }
+        },
+        open().then(|| rsx! {
+            p { class: "soft lead", "Optional. With your own free Twitch keys, the app goes straight to IGDB and never uses our search server. Your keys stay on this computer." }
+            for n in [cleared()] {
+                div { key: "{n}", class: "keys",
+                    KeyField { name: "Client ID", value: client_id }
+                    KeyField { name: "Client secret", value: client_secret, secret: true }
                 }
-            }
-        },
-        rsx! {
-            span { class: "soft",
-                if has_keys { "Finds games and covers on IGDB." } else { "Finds games and covers. It needs free IGDB keys, which stay on this computer." }
-            }
-        },
-        rsx! {
-            if has_keys {
-                Opener { text: "Change keys", open }
-            }
-        },
-        (open() || !has_keys).then(|| rsx! {
-            div { class: "keys",
-                KeyField { name: "Client ID", value: client_id }
-                KeyField { name: "Client secret", value: client_secret, secret: true }
             }
             div { class: "row",
-                button { class: "btn", disabled: testing(), onclick: test,
-                    if testing() { "Testing…" } else { "Save and test" }
+                button { class: "btn", disabled: missing || testing(), onclick: test, if testing() { "Testing…" } else { "Save and test" } }
+                if has_keys {
+                    button { class: "btn plain", disabled: testing(), onclick: remove, "Remove keys" }
+                } else {
+                    button { class: "btn plain", "aria-expanded": if show_help() { "true" } else { "false" }, onclick: move |_| show_help.toggle(), "How to get keys" }
                 }
-                button { class: "btn plain", "aria-expanded": if show_help() { "true" } else { "false" }, onclick: move |_| show_help.toggle(), "How to get keys" }
-                if let Some(problem) = problem {
-                    span { role: "status", class: "bad-text", "{problem}" }
-                } else if let Some(count) = loaded() {
-                    span { role: "status", class: "good", "Connected, {count} platforms loaded" }
+                match tested() {
+                    Some(Ok(())) => rsx! { span { role: "status", class: "good", "Your keys work" } },
+                    Some(Err(problem)) => rsx! { span { role: "status", class: "bad-text", "{problem} Nothing was saved." } },
+                    None => rsx! {},
                 }
             }
-            if show_help() {
-                super::guide::TwitchSteps { guide: false }
+            if show_help() && !has_keys {
+                super::guide::TwitchSteps {}
             }
         }),
     )

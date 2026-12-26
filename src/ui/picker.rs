@@ -6,6 +6,7 @@ use dioxus::prelude::*;
 
 use super::AppState;
 use crate::db::MyPlatform;
+use crate::igdb;
 use crate::platforms::{COMMON, everyday_name};
 
 #[component]
@@ -13,7 +14,22 @@ pub fn PlatformPicker() -> Element {
     let mut state = use_context::<AppState>();
     let db = state.db();
     let mut chosen = use_signal(|| state.check(db.my_platforms()).unwrap_or_default());
-    let catalog = use_hook(|| state.check(db.cached_catalog_platforms()).unwrap_or_default());
+    let mut catalog = use_signal(|| state.check(db.cached_catalog_platforms()).unwrap_or_default());
+    // The full list for "Something else", fetched once and then kept.
+    let mut loading = use_signal(|| catalog.peek().is_empty());
+    use_hook(move || {
+        if !*loading.peek() {
+            return;
+        }
+        spawn(async move {
+            if let Ok(list) = igdb::all_platforms(&state.credentials()).await {
+                state.check(state.db().cache_catalog_platforms(&list));
+                catalog.set(state.check(state.db().cached_catalog_platforms()).unwrap_or_default());
+            }
+            loading.set(false);
+        });
+    });
+    let catalog = catalog();
     let mut search = use_signal(String::new);
 
     // A built-in id is corrected from the IGDB list when the names match.
@@ -101,7 +117,7 @@ pub fn PlatformPicker() -> Element {
                 }
                 label { class: "f", style: "max-width: 480px", "Something else"
                     input {
-                        placeholder: if catalog.is_empty() { "Test your IGDB keys in Settings to search all platforms" } else { "Wii, PlayStation 3, Game Boy" },
+                        placeholder: if loading() { "Loading every platform…" } else if catalog.is_empty() { "Couldn’t load every platform. Try again later." } else { "Wii, PlayStation 3, Game Boy" },
                         disabled: catalog.is_empty(),
                         value: "{search}",
                         oninput: move |e| search.set(e.value()),

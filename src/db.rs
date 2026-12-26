@@ -343,6 +343,13 @@ const MIGRATIONS: &[&str] = &[
     UPDATE games SET hours_from = 'typed' WHERE hours IS NOT NULL;",
     // v6: a year picked for a game without a finish date.
     "ALTER TABLE games ADD COLUMN finish_year INTEGER;",
+    // v7: the Steam app ids IGDB listed for a game, "" for none, so not every
+    // check has to ask again.
+    "CREATE TABLE steam_lookups (
+        igdb_id  INTEGER PRIMARY KEY,
+        appids   TEXT NOT NULL,
+        asked_on TEXT NOT NULL DEFAULT CURRENT_DATE
+    );",
 ];
 
 const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, owned_on, catalog_platforms, status,
@@ -997,6 +1004,26 @@ impl Db {
         tx.commit().map_err(err)
     }
 
+    /// What IGDB lists on Steam, asked in the last month: (IGDB id, app ids).
+    pub fn steam_lookups(&self) -> DbResult<Vec<(i64, Vec<i64>)>> {
+        let conn = self.connect()?;
+        let mut stmt =
+            conn.prepare("SELECT igdb_id, appids FROM steam_lookups WHERE asked_on > date('now', '-30 days')").map_err(err)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, parse_ids(&r.get::<_, String>(1)?)))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
+    /// Notes the answer for every game that was asked about.
+    pub fn save_steam_lookups(&self, asked: &[i64], listed: &[(i64, i64)]) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        for id in asked {
+            let appids: Vec<i64> = listed.iter().filter(|(game, _)| game == id).map(|(_, appid)| *appid).collect();
+            tx.execute("INSERT OR REPLACE INTO steam_lookups (igdb_id, appids) VALUES (?1, ?2)", params![id, join_ids(&appids)]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
     pub fn cached_catalog_platforms(&self) -> DbResult<Vec<(i64, String, String)>> {
         let conn = self.connect()?;
         let mut stmt = conn
@@ -1330,6 +1357,17 @@ mod tests {
         let id = add(&db, "A", Status::Backlog);
         db.place_in_status(id, Status::Playing, None).unwrap();
         assert!(db.get(id).unwrap().unwrap().start_date.is_some());
+    }
+
+    #[test]
+    fn steam_answers_are_kept_a_month() {
+        let db = temp_db();
+        db.save_steam_lookups(&[72, 73], &[(72, 620), (72, 621)]).unwrap();
+        assert_eq!(db.steam_lookups().unwrap(), [(72, vec![620, 621]), (73, vec![])]);
+        db.connect().unwrap().execute("UPDATE steam_lookups SET asked_on = date('now', '-31 days') WHERE igdb_id = 73", []).unwrap();
+        assert_eq!(db.steam_lookups().unwrap(), [(72, vec![620, 621])]);
+        db.save_steam_lookups(&[73], &[(73, 9)]).unwrap();
+        assert_eq!(db.steam_lookups().unwrap(), [(72, vec![620, 621]), (73, vec![9])]);
     }
 
     #[test]

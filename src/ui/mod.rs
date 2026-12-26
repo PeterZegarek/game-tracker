@@ -135,8 +135,8 @@ pub struct AppState {
     pub revision: Signal<u64>,
     pub toast: Signal<Option<Toast>>,
     pub steam: Signal<steam::SteamStatus>,
-    /// Why the IGDB keys didn't work when they were last tested.
-    pub keys_problem: Signal<Option<String>>,
+    /// Asks Settings to open on the fields for the user's own IGDB keys.
+    pub own_keys: Signal<bool>,
     /// What was found on a Steam account, while its import is open.
     pub linking: Signal<Option<crate::steam::Link>>,
     /// A newer version of the app, once one is found.
@@ -259,6 +259,16 @@ impl AppState {
         self.config.read().rating_display
     }
 
+    /// Closes what's open and goes to the fields for the user's own keys.
+    pub fn open_own_keys(mut self) {
+        self.own_keys.set(true);
+        self.modal.set(None);
+        self.selected.set(None);
+        self.view.set(View::Settings);
+        document::eval("scrollTo(0, 0)");
+    }
+
+    /// Empty without keys of the user's own. Lookups work either way.
     pub fn credentials(&self) -> crate::igdb::Credentials {
         let config = self.config.read();
         crate::igdb::Credentials {
@@ -333,7 +343,7 @@ pub fn App() -> Element {
         revision: Signal::new(0),
         toast: Signal::new(None),
         steam: Signal::new(Default::default()),
-        keys_problem: Signal::new(None),
+        own_keys: Signal::new(false),
         linking: Signal::new(None),
         update: Signal::new(None),
         year: Signal::new(years::Year::All),

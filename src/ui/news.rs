@@ -14,9 +14,9 @@ use crate::shelf::Spot;
 use crate::update::{RELEASES, VERSION};
 
 /// A drawn shelf with a feature's name, what it does, and a button to try it.
-fn card(boxes: Element, label: Element, slab: &str, name: &str, about: &str, button: Element) -> Element {
+fn card(wide: bool, boxes: Element, label: Element, slab: &str, name: &str, about: &str, button: Element) -> Element {
     rsx! {
-        section { class: "news",
+        section { class: if wide { "news wide" } else { "news" },
             div { class: "mini-cab", "aria-hidden": "true",
                 div { class: "line", {boxes} }
                 div { class: "slab",
@@ -53,6 +53,13 @@ pub fn WhatsNew(updated: bool) -> Element {
     let fullest = (1..=10).max_by_key(|s| shelf(*s).count()).filter(|s| shelf(*s).count() > 1);
     let pair: Vec<Game> = fullest.map(|s| shelf(s).take(2).cloned().collect()).unwrap_or_default();
     let sortable = fullest.filter(|s| shelf(*s).count() > 2);
+
+    // For the search card: games with a cover that the other two don't show.
+    let has_keys = state.config.read().has_igdb_credentials();
+    let library = state.check(state.db().all()).unwrap_or_default();
+    let mut found: Vec<Game> = library.into_iter().filter(|g| g.cover_url.is_some()).collect();
+    found.sort_by_key(|g| demo.iter().chain(&pair).any(|x| x.id == g.id));
+    found.truncate(5);
 
     let small = move |game: &Game, margin: f64| {
         rsx! {
@@ -106,6 +113,28 @@ pub fn WhatsNew(updated: bool) -> Element {
                 }
                 div { class: "news-two",
                     {card(
+                        true,
+                        rsx! {
+                            for game in &found {
+                                {small(game, 14.0)}
+                            }
+                        },
+                        rsx! { "Ready" },
+                        "Nothing to set up",
+                        "Game search just works",
+                        if has_keys {
+                            "New people don’t need Twitch keys anymore, as the app now has a search server of its own. Yours still work and go straight to IGDB. Keep them, or remove them in Settings."
+                        } else {
+                            "No more Twitch keys. The app now has a search server of its own, so finding games and their covers works from the start."
+                        },
+                        if has_keys {
+                            rsx! { button { class: "btn", onclick: move |_| state.open_own_keys(), "See your keys" } }
+                        } else {
+                            rsx! { button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::Add)), "Find a game" } }
+                        },
+                    )}
+                    {card(
+                        false,
                         rsx! {
                             for game in &demo {
                                 {small(game, 14.0)}
@@ -126,6 +155,7 @@ pub fn WhatsNew(updated: bool) -> Element {
                         },
                     )}
                     {card(
+                        false,
                         rsx! {
                             for (i, game) in pair.iter().enumerate() {
                                 if i > 0 {

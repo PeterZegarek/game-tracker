@@ -1,11 +1,12 @@
 # Runs the tests on Windows when the parts that only work there change: the
-# clipboard for the Backloggd import, and the Windows version for reports.
+# clipboard for the Backloggd import, and the Windows version for reports. Also
+# asks the real game search server, when what asks it changes.
 name: Windows tests
 
 on:
   push:
     branches: [next]
-    paths: [src/backloggd.rs, src/report.rs, src/relocate.rs, .github/workflows/windows-tests.yml]
+    paths: [src/igdb.rs, src/backloggd.rs, src/report.rs, src/relocate.rs, .github/workflows/windows-tests.yml]
   workflow_dispatch:
 
 permissions:
