@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use super::add::stand_in;
 use super::cabinet::{GameBox, SpineHours, count_text};
 use super::import::{Frame, PLACES, title};
-use super::{AppState, Modal, View, format_rating};
+use super::{AppState, View, format_rating};
 use crate::backloggd::{self, Copies};
 use crate::covers;
 use crate::db::{BackloggdImport as NewImport, Game, NewGame, Status};
@@ -267,33 +267,6 @@ fn is_same(game: &Game, found: &NewGame) -> bool {
     match (game.igdb_id, found.igdb_id) {
         (Some(a), Some(b)) => a == b,
         _ => game.title.trim().to_lowercase() == found.title.trim().to_lowercase(),
-    }
-}
-
-/// The part of Settings that opens the import.
-#[component]
-pub fn BackloggdSection() -> Element {
-    let mut state = use_context::<AppState>();
-    let connected = state.config.read().has_igdb_credentials();
-    rsx! {
-        section { class: "set",
-            div {
-                h3 { "Backloggd ratings" }
-                p { class: "soft set-note", "Optional. Brings in the games you rated there, already on the right shelves." }
-            }
-            div {
-                div { class: "row",
-                    button { class: "btn", disabled: !connected, onclick: move |_| state.modal.set(Some(Modal::Backloggd)), "Import from Backloggd" }
-                }
-                p { class: "soft steam-line",
-                    if connected {
-                        "Games already here keep the rating you gave them."
-                    } else {
-                        "Names and covers come from IGDB, so add its keys above first."
-                    }
-                }
-            }
-        }
     }
 }
 

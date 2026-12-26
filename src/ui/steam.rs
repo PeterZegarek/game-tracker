@@ -1,9 +1,10 @@
-//! The optional Steam link: its section in Settings, and the lines that say
+//! The optional Steam link: its row in Settings, and the lines that say
 //! where a game's hours came from. The import itself is in `import`.
 
 use dioxus::prelude::*;
 
 use super::cabinet::{count_text, hours_text};
+use super::settings::{KeyField, Opener, all_good, row};
 use super::{AppState, Modal};
 use crate::db::{Game, HoursFrom};
 use crate::steam::{self, SteamGame};
@@ -81,14 +82,15 @@ pub fn time_now() -> String {
     chrono::Local::now().format("%-I:%M %p").to_string()
 }
 
-/// "Steam games and hours", the last section in Settings.
+/// The Steam row in Settings.
 #[component]
-pub fn SteamSection() -> Element {
+pub fn SteamRow() -> Element {
     let mut state = use_context::<AppState>();
     let _ = (state.revision)();
     let config = state.config.read().clone();
     let mut key = use_signal(String::new);
     let mut profile = use_signal(String::new);
+    let mut open = use_signal(|| false);
     let mut show_help = use_signal(|| false);
     let mut linking = use_signal(|| false);
     let mut problem = use_signal(|| None::<String>);
@@ -109,6 +111,7 @@ pub fn SteamSection() -> Element {
             };
             match found {
                 Ok(found) => {
+                    open.set(false);
                     state.linking.set(Some(found));
                     state.modal.set(Some(Modal::SteamImport));
                 }
@@ -131,86 +134,88 @@ pub fn SteamSection() -> Element {
         problem.set(None);
         key.set(String::new());
         profile.set(String::new());
+        open.set(false);
         state.refresh();
         state.notify("Unlinked. Your hours stay.");
     };
 
+    let problem_line = rsx! {
+        if let Some(problem) = problem() {
+            span { class: "bad-text", role: "status", "{problem}" }
+        }
+    };
+    if !config.has_steam() {
+        return row(
+            rsx! { "Steam" },
+            rsx! {
+                span { class: "soft", "Optional. Brings in PC games you pick and keeps their hours up to date." }
+                {problem_line}
+            },
+            rsx! { Opener { text: "Link Steam", open } },
+            open().then(|| rsx! {
+                div { class: "keys",
+                    KeyField { name: "Steam Web API key", value: key, secret: true }
+                    KeyField { name: "Your Steam profile link", value: profile, hint: "steamcommunity.com/id/you" }
+                }
+                div { class: "row",
+                    button { class: "btn", disabled: linking(), onclick: link, if linking() { "Looking…" } else { "Save and link" } }
+                    button { class: "btn plain", "aria-expanded": if show_help() { "true" } else { "false" }, onclick: move |_| show_help.toggle(), "How to get a key" }
+                }
+                if show_help() {
+                    ol { class: "soft",
+                        li { "Turn on Steam Guard in the Steam app on your phone, if it isn't on yet. Steam won't give out a key without it." }
+                        li { "Sign in at steamcommunity.com/dev/apikey, type localhost as the domain, and copy the key." }
+                        li { "Open your Steam profile, copy its link, and paste both here." }
+                    }
+                }
+                p { class: "soft", "The key stays on this computer, and your profile can stay private." }
+            }),
+        );
+    }
+
     let status = state.steam.read().clone();
-    let body = if config.has_steam() {
-        let all = state.check(state.db().all()).unwrap_or_default();
-        let follow = all.iter().filter(|g| g.hours_from == HoursFrom::Steam).count();
-        let typed = all.iter().filter(|g| steam::can_follow(g) && g.hours_from == HoursFrom::Typed && g.hours.is_some() && g.steam_hours().is_some()).count();
-        let mut line = format!("{} {} Steam", count_text(follow), if follow == 1 { "follows" } else { "follow" });
-        if typed > 0 {
-            line = format!("{line}, {typed} {} as you typed {}", if typed == 1 { "stays" } else { "stay" }, if typed == 1 { "it" } else { "them" });
-        }
-        if status.checking {
-            line = format!("{line}. Checking…");
-        } else if let Some(at) = &status.checked_at {
-            line = format!("{line}. Last checked today at {at}.");
-        } else {
-            line.push('.');
-        }
+    let all = state.check(state.db().all()).unwrap_or_default();
+    let follow = all.iter().filter(|g| g.hours_from == HoursFrom::Steam).count();
+    let typed = all.iter().filter(|g| steam::can_follow(g) && g.hours_from == HoursFrom::Typed && g.hours.is_some() && g.steam_hours().is_some()).count();
+    let mut line = format!("{} {} your playtime", count_text(follow), if follow == 1 { "follows" } else { "follow" });
+    if typed > 0 {
+        line = format!("{line}, {typed} {} as you typed {}", if typed == 1 { "stays" } else { "stay" }, if typed == 1 { "it" } else { "them" });
+    }
+    line.push('.');
+    if config.steam_hours_later {
+        line = "No hours are filled in until you import them.".to_string();
+    }
+    if status.checking {
+        line.push_str(" Checking…");
+    } else if let Some(at) = status.checked_at.as_ref().filter(|_| status.problem.is_none()) {
+        line = format!("{line} Checked today at {at}.");
+    }
+    row(
         rsx! {
-            div { class: "steam-state",
-                b { "{config.steam_name}" }
-                span { class: "soft", role: "status", "{line}" }
+            "Steam"
+            if status.problem.is_none() {
+                {all_good("Linked")}
             }
+        },
+        rsx! {
+            span { class: "soft", role: "status", "{line}" }
+            if let Some(problem) = &status.problem {
+                span { class: "bad-text", role: "status", "The last check didn’t work, so your hours stayed the same. {problem}" }
+            }
+            {problem_line}
+        },
+        rsx! {
+            button { class: "btn", disabled: linking(), onclick: link, if linking() { "Looking…" } else { "Import games and hours" } }
+            Opener { text: "More", open }
+        },
+        open().then(|| rsx! {
             div { class: "row",
-                button { class: "btn", disabled: linking(), onclick: link, if linking() { "Looking…" } else { "Import games and hours" } }
                 button { class: "btn", disabled: status.checking, onclick: move |_| state.check_steam(true), "Check now" }
                 button { class: "btn", onclick: unlink, "Unlink" }
             }
-            if let Some(problem) = &status.problem {
-                p { class: "steam-line bad-text", role: "status", "The last check didn't work, so your hours stayed the same. {problem}" }
-            }
-            if let Some(problem) = problem() {
-                p { class: "steam-line bad-text", role: "status", "{problem}" }
-            }
-            p { class: "soft steam-line",
-                if config.steam_hours_later {
-                    "No hours are filled in until you pick them. Import games and hours shows what Steam has."
-                } else {
-                    "Importing shows your Steam games again. Games already here and hours you typed stay as they are, and unlinking keeps them too."
-                }
-            }
-        }
-    } else {
-        rsx! {
-            div { class: "keys",
-                label { class: "f", "Steam Web API key"
-                    input { r#type: "password", autocomplete: "off", value: "{key}", oninput: move |e| key.set(e.value()) }
-                }
-                label { class: "f", "Your Steam profile link"
-                    input { autocomplete: "off", placeholder: "steamcommunity.com/id/you", value: "{profile}", oninput: move |e| profile.set(e.value()) }
-                }
-            }
-            div { class: "row", style: "margin-top: 14px",
-                button { class: "btn", disabled: linking(), onclick: link, if linking() { "Looking…" } else { "Save and link" } }
-                button { class: "btn plain", "aria-expanded": "{show_help()}", onclick: move |_| show_help.toggle(), "How to get a key" }
-            }
-            if let Some(problem) = problem() {
-                p { class: "steam-line bad-text", role: "status", "{problem}" }
-            }
-            if show_help() {
-                ol { class: "soft help",
-                    li { "Turn on Steam Guard in the Steam app on your phone, if it isn't on yet. Steam won't give out a key without it." }
-                    li { "Sign in at steamcommunity.com/dev/apikey, type localhost as the domain, and copy the key." }
-                    li { "Open your Steam profile, copy its link, and paste both here." }
-                }
-            }
-        }
-    };
-
-    rsx! {
-        section { class: "set",
-            div {
-                h3 { "Steam games and hours" }
-                p { class: "soft set-note", "Optional. Brings in PC games you pick and keeps their hours up to date. The key stays on this computer, and your profile can stay private." }
-            }
-            div { {body} }
-        }
-    }
+            p { class: "soft", "Linked to {config.steam_name}. Games already here and hours you typed stay as they are. Unlinking keeps them too." }
+        }),
+    )
 }
 
 /// Under the hours field while editing: where the number came from.

@@ -274,12 +274,21 @@ section:has(> .redraw) > .bd { display: none; }
 /* ---- Settings ---- */
 .settings { margin: 6px auto 0; width: min(1180px, 100% - 24px); }
 .settings-title { font-size: 40px; font-weight: 900; margin: 14px clamp(24px, 4vw, 56px) 22px; }
-.settings-cab { margin: 0; }
-.set { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr); gap: 14px 40px; padding: 30px clamp(24px, 4vw, 56px); align-items: start; }
-.set + .set { box-shadow: inset 0 1.5px 0 #ffffff24; }
-@media (max-width: 820px) { .set { grid-template-columns: 1fr; } }
-.set-note { margin-top: 7px; line-height: 1.45; }
-/* Visual options: a sample shelf that shows each change, then a row for each. */
+.settings-cab { margin: 0; display: grid; grid-template-columns: 268px minmax(0, 1fr); min-height: 560px; }
+.tabs { display: flex; flex-direction: column; gap: 6px; padding: 34px 16px 30px clamp(16px, 2.4vw, 32px); box-shadow: inset -1.5px 0 0 #ffffff24; }
+.tabs button { white-space: nowrap; min-height: 50px; padding: 0 18px; border-radius: 25px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 16px; font-weight: 700; }
+.tabs button:hover { background: #ffffff14; }
+.tabs button[aria-selected=true] { background: #fff; color: #0f0e11; }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 5px; background: #ffb48a; }
+.tabs button[aria-selected=true] .dot { background: #b8420f; }
+.panel { min-width: 0; padding: 34px clamp(20px, 3.4vw, 44px) 40px; }
+@media (max-width: 820px) {
+  .settings-cab { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 0; }
+  .tabs { flex-direction: row; flex-wrap: wrap; padding: 22px 16px 14px; box-shadow: inset 0 -1.5px 0 #ffffff24; gap: 4px; }
+  .tabs button { min-height: 44px; padding: 0 14px; font-size: 15px; }
+  .panel { padding: 18px 12px 24px; }
+}
+/* Look: a sample shelf that shows each change, then a row for each. */
 .sample { margin-bottom: 16px; border-radius: 24px; overflow: clip; background: linear-gradient(#26242c, #18161c); box-shadow: inset 0 0 0 1.5px #ffffff38; }
 .sample .line { flex-wrap: wrap; align-content: flex-start; height: 142px; padding: 28px 10px 0 22px; overflow: clip; -webkit-box-reflect: unset; }
 .sample .slab { padding: 0 22px; }
@@ -300,20 +309,36 @@ button.opt:focus-visible { outline-offset: -3px; }
 .ranks img { width: 40px; height: 40px; }
 .opt .ranks b { font-size: 14px; }
 .ranks span { color: #cfccd8; line-height: 1; }
+/* A name, one line about it, and what you can do. */
+.opts .opt { min-height: 68px; padding: 12px 20px; }
+.opt > .about { flex: 1 1 260px; min-width: 0; }
+.opt .about .soft { text-wrap: pretty; }
+.opt > .row { flex: none; max-width: 100%; }
+.opt > .row:empty { display: none; }
+.opt .state { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 700; color: #8fe0b4; margin-left: 10px; }
+.opt .state.off { color: #ffcf9a; }
+.opt .about .bad-text { display: block; text-wrap: pretty; margin-top: 5px; line-height: 1.4; }
+.path-line { overflow-wrap: anywhere; }
+.btn[aria-expanded] svg { transition: transform .15s; margin-right: -4px; }
+.btn[aria-expanded=true] svg { transform: rotate(180deg); }
+/* What a row opens, still part of the same row. */
+.fold { width: 100%; padding: 6px 0 8px; }
+.fold .keys { gap: 14px; }
+.fold .keys + .row { margin-top: 14px; }
+.fold > .soft { font-size: 15px; margin: 12px 0 0; line-height: 1.45; }
+.fold > ol { padding-left: 20px; }
+/* Platforms keep their colors, as small tags. */
+.tags { list-style: none; margin: 9px 0 2px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.tags li { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 13px; border-radius: 15px; font-size: 14px; font-weight: 700; background: linear-gradient(115deg, #ffffff2b, transparent 45%), color-mix(in srgb, var(--c) 62%, #1a181e); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 70%, #fff); }
+.tags li span { font-weight: 500; }
+.tags li.used { background: #ffffff14; box-shadow: inset 0 0 0 1.5px #ffffff3d; }
+.opts .ranks { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px 4px; padding: 4px 0 6px; }
 .opt .track { flex: none; width: 48px; height: 28px; border-radius: 14px; }
 .opt .knob { width: 22px; height: 22px; border-radius: 11px; }
 @media (max-width: 560px) { .opt { padding: 14px 16px; } .sample .line { padding-left: 16px; } .sample .slab { padding: 0 16px; } }
-.path { display: block; font: 500 15px/1.5 Consolas, Menlo, monospace; overflow-wrap: anywhere; padding: 12px 18px; border-radius: 16px; background: #0f0e1199; margin-bottom: 8px; border: 0; }
 .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .good { font-size: 15px; font-weight: 700; color: #8fe0b4; }
 .bad-text { font-size: 15px; font-weight: 700; color: #ffb3a8; }
-.help { margin: 14px 0 0; padding-left: 20px; line-height: 1.6; }
-
-/* ---- Steam ---- */
-.steam-line { font-size: 15px; line-height: 1.5; margin: 14px 0 0; max-width: 60ch; }
-.steam-state { padding: 18px 22px; margin-bottom: 16px; border-radius: 24px; background: #ffffff0f; box-shadow: inset 0 0 0 1.5px #ffffff24; }
-.steam-state b { display: block; font-size: 20px; font-weight: 800; }
-.steam-state span { display: block; margin-top: 4px; line-height: 1.45; }
 
 /* The one time look at what Steam has, before anything is filled in. */
 .fill-sheet { width: min(980px, 100%); }

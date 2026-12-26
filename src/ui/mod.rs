@@ -136,6 +136,8 @@ pub struct AppState {
     pub revision: Signal<u64>,
     pub toast: Signal<Option<Toast>>,
     pub steam: Signal<steam::SteamStatus>,
+    /// Why the IGDB keys didn't work when they were last tested.
+    pub keys_problem: Signal<Option<String>>,
     /// What was found on a Steam account, while its import is open.
     pub linking: Signal<Option<crate::steam::Link>>,
     /// A newer version of the app, once one is found.
@@ -360,6 +362,7 @@ pub fn App() -> Element {
         revision: Signal::new(0),
         toast: Signal::new(None),
         steam: Signal::new(Default::default()),
+        keys_problem: Signal::new(None),
         linking: Signal::new(None),
         update: Signal::new(None),
     });
