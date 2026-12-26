@@ -20,7 +20,7 @@ The games, scores and hours in these pictures are examples.
 
 ## Searching for games needs your own free Twitch keys
 
-Game search, covers and typical play times come from IGDB, which uses Twitch accounts.
+Game search and covers come from IGDB, which uses Twitch accounts.
 Without keys you can still add games by hand. The app walks you through this the first
 time it opens, and again under **How to get keys** in Settings.
 

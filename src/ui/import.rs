@@ -266,7 +266,6 @@ impl Import {
         self.keep_link(state, false);
         state.refresh();
         state.fill_colors();
-        state.fill_reports();
         Some(Outcome { added: picked.len(), filled, finished: picked.iter().any(|(_, st)| *st == Status::Finished) })
     }
 

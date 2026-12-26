@@ -92,40 +92,26 @@ pub fn count_text(n: usize) -> String {
     }
 }
 
-/// Fewest people whose times make a believable average. With less, one odd
-/// report can put a 45 hour game at 198.
-pub const ENOUGH_REPORTS: i64 = 5;
-
-/// IGDB's time to beat in hours, when enough people reported one. Games whose
-/// number of reports isn't known yet keep theirs until it is.
-pub fn reported_hours(game: &Game) -> Option<f64> {
-    game.ttb_normally.filter(|_| game.ttb_count.is_none_or(|n| n >= ENOUGH_REPORTS)).map(|s| s as f64 / 3600.0)
-}
-
-/// How long a game takes: your own estimate, else IGDB's.
-pub fn typical_hours(game: &Game) -> Option<f64> {
-    game.my_estimate.filter(|h| *h > 0.0).or_else(|| reported_hours(game))
-}
-
-/// What a spine says: your hours on Rankings, typical time elsewhere.
+/// What a spine says: the hours you played on Rankings, and elsewhere your
+/// own guess at how long the game takes, if you made one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SpineHours {
     Mine,
-    Typical,
+    Guess,
 }
 
 impl SpineHours {
     pub fn of(self, game: &Game) -> Option<f64> {
         match self {
             SpineHours::Mine => game.hours.filter(|h| *h > 0.0),
-            SpineHours::Typical => typical_hours(game).filter(|h| *h > 0.0),
+            SpineHours::Guess => game.my_estimate.filter(|h| *h > 0.0),
         }
     }
 
     fn text(self, hours: f64) -> String {
         match self {
             SpineHours::Mine => hours_text(hours),
-            SpineHours::Typical => format!("~{}", hours_text(hours)),
+            SpineHours::Guess => format!("~{}", hours_text(hours)),
         }
     }
 
@@ -133,7 +119,7 @@ impl SpineHours {
         let h = hours_text(hours).replace(" h", "");
         match self {
             SpineHours::Mine => format!("{h} hours"),
-            SpineHours::Typical => format!("about {h} hours"),
+            SpineHours::Guess => format!("about {h} hours"),
         }
     }
 }
@@ -530,9 +516,9 @@ pub fn score_label(score: i64, display: RatingDisplay) -> Element {
 
 pub const PAUSED_TEXT: &str = "Paused. It's on the Paused shelf.";
 
-/// "about 93 hours", or "about 93 hours for 3 of them" when some have no time.
-pub fn typical_total(games: &[Game]) -> Option<String> {
-    let times: Vec<f64> = games.iter().filter_map(|g| SpineHours::Typical.of(g)).collect();
+/// "about 93 hours", or "about 93 hours for 3 of them" when some have no guess.
+pub fn guess_total(games: &[Game]) -> Option<String> {
+    let times: Vec<f64> = games.iter().filter_map(|g| SpineHours::Guess.of(g)).collect();
     if times.is_empty() {
         return None;
     }
@@ -585,7 +571,7 @@ pub fn NowPlaying(games: Vec<Game>, sizes: Sizes) -> Element {
     let hours_on = !state.config.read().hide_hours;
     let height = sizes.playing_height();
     let n = games.len();
-    let hours_of = move |g: &Game| if hours_on { SpineHours::Typical.of(g) } else { None };
+    let hours_of = move |g: &Game| if hours_on { SpineHours::Guess.of(g) } else { None };
     let spine = games.iter().map(|g| shelf::spine_width(hours_of(g))).fold(13.0, f64::max);
     let (gap, room, detail) = playing_detail(n, sizes, spine);
 
@@ -610,7 +596,7 @@ pub fn NowPlaying(games: Vec<Game>, sizes: Sizes) -> Element {
     };
 
     let mut info = count_text(n);
-    if hours_on && let Some(total) = typical_total(&games) {
+    if hours_on && let Some(total) = guess_total(&games) {
         info = format!("{info}, {total}");
     }
     // The games' colors glow softly from below and tint the shelf edge.
@@ -662,7 +648,7 @@ pub fn NowPlaying(games: Vec<Game>, sizes: Sizes) -> Element {
                                 _ => 6.0,
                             };
                             let gamebox = rsx! {
-                                GameBox { key: "{id}", game, height, spot, hours, kind: SpineHours::Typical, margin, drag: true }
+                                GameBox { key: "{id}", game, height, spot, hours, kind: SpineHours::Guess, margin, drag: true }
                             };
                             if detail == Detail::Boxes {
                                 gamebox

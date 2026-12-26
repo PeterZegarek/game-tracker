@@ -8,7 +8,6 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use crate::igdb::TimeToBeat;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -171,13 +170,7 @@ pub struct Game {
     pub is_dlc: bool,
     /// For DLC tracked as its own entry: the base game it belongs to.
     pub parent_id: Option<i64>,
-    /// IGDB time-to-beat estimates, in seconds.
-    pub ttb_hastily: Option<i64>,
-    pub ttb_normally: Option<i64>,
-    pub ttb_completely: Option<i64>,
-    /// How many people IGDB's times come from. None until asked.
-    pub ttb_count: Option<i64>,
-    /// Your own guess at how many hours it takes. Wins over IGDB's.
+    /// Your own guess at how many hours it takes, for a game you haven't finished.
     pub my_estimate: Option<f64>,
     pub created_at: String,
     pub updated_at: String,
@@ -316,7 +309,8 @@ const MIGRATIONS: &[&str] = &[
     );",
     // v3: the color picked from the cover art, as "#rrggbb". NULL until found.
     "ALTER TABLE games ADD COLUMN cover_color TEXT;",
-    // v4: how many people IGDB's times come from, and your own estimate in hours.
+    // v4: your own estimate in hours. The ttb columns held IGDB's times until
+    // 0.8.4 and aren't used now, but older versions of the app still expect them.
     // backlog_pos now orders every list, so places left over from the backlog go.
     "ALTER TABLE games ADD COLUMN ttb_count INTEGER;
     ALTER TABLE games ADD COLUMN my_estimate REAL;
@@ -330,7 +324,7 @@ const MIGRATIONS: &[&str] = &[
 
 const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, owned_on, catalog_platforms, status,
     backlog_pos, rating, rank_in_score, hours, hours_category, thoughts, start_date, end_date,
-    completed_100, is_dlc, parent_id, ttb_hastily, ttb_normally, ttb_completely, ttb_count, my_estimate,
+    completed_100, is_dlc, parent_id, my_estimate,
     created_at, updated_at, cover_color, hours_from, steam_appid, steam_minutes FROM games";
 
 fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
@@ -356,10 +350,6 @@ fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
         completed_100: row.get("completed_100")?,
         is_dlc: row.get("is_dlc")?,
         parent_id: row.get("parent_id")?,
-        ttb_hastily: row.get("ttb_hastily")?,
-        ttb_normally: row.get("ttb_normally")?,
-        ttb_completely: row.get("ttb_completely")?,
-        ttb_count: row.get("ttb_count")?,
         my_estimate: row.get("my_estimate")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
@@ -727,35 +717,6 @@ impl Db {
         conn.execute("UPDATE games SET steam_minutes = NULL, hours_from = CASE WHEN hours IS NULL THEN '' ELSE 'typed' END", [])
             .map_err(err)?;
         Ok(())
-    }
-
-    pub fn set_time_to_beat(&self, id: i64, ttb: &TimeToBeat) -> DbResult<()> {
-        self.set_times_to_beat(&[(id, *ttb)])
-    }
-
-    /// Stores IGDB's times, all in one save. No report at all counts as zero
-    /// people, so it isn't asked for again at every launch.
-    pub fn set_times_to_beat(&self, times: &[(i64, TimeToBeat)]) -> DbResult<()> {
-        let mut conn = self.connect()?;
-        let tx = conn.transaction().map_err(err)?;
-        for (id, ttb) in times {
-            tx.execute(
-                "UPDATE games SET ttb_hastily = ?2, ttb_normally = ?3, ttb_completely = ?4, ttb_count = ?5 WHERE id = ?1",
-                params![id, ttb.hastily, ttb.normally, ttb.completely, ttb.count.unwrap_or(0)],
-            )
-            .map_err(err)?;
-        }
-        tx.commit().map_err(err)
-    }
-
-    /// Games saved before IGDB's number of reports was kept: (id, IGDB id).
-    pub fn missing_counts(&self) -> DbResult<Vec<(i64, i64)>> {
-        let conn = self.connect()?;
-        let mut stmt = conn
-            .prepare("SELECT id, igdb_id FROM games WHERE igdb_id IS NOT NULL AND ttb_count IS NULL LIMIT 500")
-            .map_err(err)?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map_err(err)?;
-        rows.collect::<Result<_, _>>().map_err(err)
     }
 
     /// Stores the color found in a game's cover. Leaves `updated_at` alone,
@@ -1477,26 +1438,6 @@ mod tests {
         db.place_in_score(ids[2], Some(8), None).unwrap();
         db.place_in_score(ids[2], None, Some(ids[1])).unwrap();
         assert_eq!(order(), [ids[0], ids[2], ids[1]]);
-    }
-
-    #[test]
-    fn typical_times_need_enough_reports() {
-        let db = temp_db();
-        let id = add(&db, "Monster Hunter: World", Status::Backlog);
-        let hours = |db: &Db| crate::ui::typical_hours(&db.get(id).unwrap().unwrap());
-        let ttb = |count| TimeToBeat { normally: Some(198 * 3600), count, ..Default::default() };
-        db.set_time_to_beat(id, &ttb(Some(4))).unwrap();
-        assert_eq!(hours(&db), None);
-        db.set_time_to_beat(id, &ttb(Some(5))).unwrap();
-        assert_eq!(hours(&db), Some(198.0));
-        // Your own estimate wins either way.
-        let mut game = db.get(id).unwrap().unwrap();
-        game.my_estimate = Some(45.0);
-        db.update(&game).unwrap();
-        assert_eq!(hours(&db), Some(45.0));
-        db.set_time_to_beat(id, &TimeToBeat::default()).unwrap();
-        assert_eq!((hours(&db), db.get(id).unwrap().unwrap().ttb_count), (Some(45.0), Some(0)));
-        assert!(db.missing_counts().unwrap().is_empty());
     }
 
     #[test]

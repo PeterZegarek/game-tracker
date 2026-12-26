@@ -28,16 +28,6 @@ pub struct SearchResult {
     pub platforms: Vec<(i64, String)>,
 }
 
-/// IGDB's community time-to-beat estimates, in seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
-pub struct TimeToBeat {
-    pub hastily: Option<i64>,
-    pub normally: Option<i64>,
-    pub completely: Option<i64>,
-    /// How many people reported a time.
-    pub count: Option<i64>,
-}
-
 struct CachedToken {
     client_id: String,
     token: String,
@@ -188,25 +178,6 @@ pub async fn search(creds: &Credentials, text: &str) -> Result<Vec<SearchResult>
     let games: Vec<RawGame> = post(creds, "games", query).await?;
 
     Ok(games.into_iter().map(SearchResult::from).collect())
-}
-
-pub async fn time_to_beat(creds: &Credentials, igdb_id: i64) -> Result<Option<TimeToBeat>, String> {
-    Ok(times_to_beat(creds, &[igdb_id]).await?.into_iter().next().map(|(_, ttb)| ttb))
-}
-
-/// Typical times for many games in one request, up to 500: (IGDB id, times).
-/// Games nobody reported a time for are left out.
-pub async fn times_to_beat(creds: &Credentials, igdb_ids: &[i64]) -> Result<Vec<(i64, TimeToBeat)>, String> {
-    #[derive(Deserialize)]
-    struct Raw {
-        game_id: i64,
-        #[serde(flatten)]
-        times: TimeToBeat,
-    }
-    let ids: Vec<String> = igdb_ids.iter().take(500).map(i64::to_string).collect();
-    let query = format!("fields game_id, hastily, normally, completely, count; where game_id = ({}); limit 500;", ids.join(","));
-    let rows: Vec<Raw> = post(creds, "game_time_to_beats", query).await?;
-    Ok(rows.into_iter().map(|r| (r.game_id, r.times)).collect())
 }
 
 /// Games by their IGDB ids. The ones it doesn't know are left out.

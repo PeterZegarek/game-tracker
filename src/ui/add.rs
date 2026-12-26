@@ -109,21 +109,13 @@ pub fn AddGame() -> Element {
         let mut game = p.game.clone();
         let st = status();
         game.owned_on = if st == Status::Wishlist { Vec::new() } else { owned_on() };
-        let Some(id) = state.check(state.db().insert(&game, st)) else { return };
+        if state.check(state.db().insert(&game, st)).is_none() {
+            return;
+        }
         state.notify(format!("Added {} to {}", game.title, st.label()));
         pending.set(None);
         state.refresh();
         state.fill_colors();
-        // Fetch the typical time to beat in the background.
-        if let Some(igdb_id) = game.igdb_id {
-            let creds = state.credentials();
-            spawn(async move {
-                if let Ok(ttb) = igdb::time_to_beat(&creds, igdb_id).await {
-                    state.check(state.db().set_time_to_beat(id, &ttb.unwrap_or_default()));
-                    state.refresh();
-                }
-            });
-        }
     };
 
     // Sort: playable first, then the rest; hide the rest unless "show all".
@@ -415,10 +407,6 @@ pub(super) fn stand_in(new: &NewGame) -> Game {
         completed_100: false,
         is_dlc: false,
         parent_id: None,
-        ttb_hastily: None,
-        ttb_normally: None,
-        ttb_completely: None,
-        ttb_count: None,
         my_estimate: None,
         hours_from: Default::default(),
         steam_appid: None,

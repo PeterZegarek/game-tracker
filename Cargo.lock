@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "game-tracker"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "ab_glyph",
  "arboard",

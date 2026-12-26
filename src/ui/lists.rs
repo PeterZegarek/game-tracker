@@ -5,7 +5,7 @@
 
 use dioxus::prelude::*;
 
-use super::cabinet::{Cabinet, NowPlaying, Shelf, ShelfKey, Sizes, SpineHours, count_text, typical_total};
+use super::cabinet::{Cabinet, NowPlaying, Shelf, ShelfKey, Sizes, SpineHours, count_text, guess_total};
 use super::AppState;
 use crate::db::{Game, Status};
 use crate::platforms::everyday_name;
@@ -48,7 +48,7 @@ pub fn ListsView() -> Element {
                 {
                     let games = state.check(db.by_status(status)).unwrap_or_default();
                     let mut info = count_text(games.len());
-                    if status == Status::Backlog && hours_on && let Some(total) = typical_total(&games) {
+                    if status == Status::Backlog && hours_on && let Some(total) = guess_total(&games) {
                         info = format!("{info}, {total}");
                     }
                     let tags: Vec<(i64, String)> = games.iter().filter_map(tag_of).collect();
@@ -63,7 +63,7 @@ pub fn ListsView() -> Element {
                             small_label: true,
                             info,
                             hint: hint.to_string(),
-                            kind: SpineHours::Typical,
+                            kind: SpineHours::Guess,
                             hours_on,
                             tags,
                             want: status == Status::Wishlist,

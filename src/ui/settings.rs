@@ -338,7 +338,7 @@ fn GameSearch() -> Element {
         },
         rsx! {
             span { class: "soft",
-                if has_keys { "Finds games, covers and play times on IGDB." } else { "Finds games, covers and play times. It needs free IGDB keys, which stay on this computer." }
+                if has_keys { "Finds games and covers on IGDB." } else { "Finds games and covers. It needs free IGDB keys, which stay on this computer." }
             }
         },
         rsx! {

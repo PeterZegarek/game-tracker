@@ -43,11 +43,14 @@ if (!window.gtFlight) window.gtFlight = (() => {
     if (front || (opened && pop && !pop.classList.contains('flip'))) {
       const s = front ? $('.sp', btn).offsetWidth : w, coverW = front ? w - s : pop.offsetWidth;
       const k = h * grow / H;
-      return { x: cx + (front ? s / 2 : (s + coverW) / 2) * grow, y: cy, k, turn: front && opened ? -6 : 0, hinge: 0, spine: s * H / (h * spineW) };
+      // The big box turns about its own middle, which moves its cover a little.
+      const turn = front && opened ? -6 : 0, aside = spineW / 2 * Math.sin(turn * Math.PI / 180) * k;
+      return { x: cx + (front ? s / 2 : (s + coverW) / 2) * grow - aside, y: cy, k, turn, hinge: 0, spine: s * H / (h * spineW) };
     }
-    // Spine out: a quarter turn, so the spine faces you. It stands nearer the eye by half a cover.
-    const near = EYE / (EYE - W / 2), k = h * grow / (H * near), spine = w * H / (h * spineW);
-    return { x: cx + spineW * spine * near * k / 2, y: cy, k, turn: 90, hinge: -90, spine };
+    // Spine out: a quarter turn, so the spine faces you. It stands nearer the eye by
+    // half a cover, less half a spine for the middle the box turns about.
+    const near = EYE / (EYE - (W - spineW) / 2), k = h * grow / (H * near), spine = w * H / (h * spineW);
+    return { x: cx - spineW * (1 - spine) * near * k / 2, y: cy, k, turn: 90, hinge: -90, spine };
   }
 
   // The shelf's own drawing of the box, laid under the big one so both ends
@@ -71,6 +74,15 @@ if (!window.gtFlight) window.gtFlight = (() => {
     Object.assign(cover.style, { width: w + 'px', height: h + 'px', transform: `scale(${H / h})` });
     for (const img of cover.querySelectorAll('img')) { img.loading = 'eager'; img.decoding = 'sync'; }
     $('.front', big).prepend(cover);
+  }
+
+  // The parts only the big box has: its edge, and the light on it. `over` says how much they show.
+  function extras(big, tilt, over, options) {
+    const dark = gtTilt.light(tilt).side, shade = $('.side > .shade', big);
+    return [
+      ...[...big.querySelectorAll('.edge, .shine')].map((n) => n.animate(over, options)),
+      shade.animate(over.map((f) => ({ opacity: (f.opacity * dark).toFixed(4) })), options),
+    ];
   }
 
   // A cover swung out to the left folds shut while the spine comes forward.
@@ -97,7 +109,7 @@ if (!window.gtFlight) window.gtFlight = (() => {
       // A small arc: up and out of the shelf, and down into it on the way home.
       const y = mix(a.y, 0, u) - lift * Math.sin(Math.PI * u) * (1 - u);
       frames.el.push({ transform: `translate(${mix(a.x, 0, u).toFixed(3)}px, ${y.toFixed(3)}px) scale(${(a.k ** (1 - u)).toFixed(5)})` });
-      frames.big.push({ transform: `rotateY(${mix(a.turn, tilt.y, u).toFixed(3)}deg) rotateX(${mix(0, tilt.x, u).toFixed(3)}deg)` });
+      frames.big.push({ transform: `rotateX(${mix(0, tilt.x, u).toFixed(3)}deg) rotateY(${mix(a.turn, tilt.y, u).toFixed(3)}deg)` });
       frames.side.push({ transform: `rotateY(${mix(a.hinge, -90, u).toFixed(3)}deg) scaleX(${mix(a.spine, 1, u).toFixed(5)})` });
       frames.over.push({ opacity: ramp(.12, .55, u).toFixed(4) });
       frames.under.push({ opacity: (1 - ramp(.6, .95, u)).toFixed(4) });
@@ -111,6 +123,7 @@ if (!window.gtFlight) window.gtFlight = (() => {
     if (!art || art.complete) list.push(go($('.copy-cover', big), frames.under));
     list.push(go($('.big-art, .big-blk', big), frames.over));
     if (seal) list.push(go(seal, frames.seal));
+    list.push(...extras(big, tilt, frames.over, { duration: ms, fill: 'both' }));
     const bg = [{ opacity: 0 }, { opacity: 1 }], text = [{ opacity: 0, transform: 'translateX(22px)' }, { opacity: 1, transform: 'none' }];
     if (back) {
       list.push(go($('.ov-bg', ov), bg.reverse(), { easing: 'ease-in-out', duration: ms * .7, delay: ms * .18 }));
@@ -190,9 +203,9 @@ if (!window.gtFlight) window.gtFlight = (() => {
       const r = btn.getBoundingClientRect(), mid = r.top + r.height / 2;
       // Only when its spot has really left the screen, so the page doesn't jump.
       if (mid < 0 || mid > innerHeight) btn.scrollIntoView({ block: 'center', behavior: 'instant' });
-      const m = new DOMMatrix(getComputedStyle($('.big', ov)).transform), deg = 180 / Math.PI;
+      const tilt = gtTilt.of($('.big', ov));
       ov.classList.add('flying');
-      me.list = fly({ ov, btn, back: true, tilt: { y: Math.atan2(-m.m13, m.m11) * deg, x: Math.atan2(m.m23, m.m22) * deg } });
+      me.list = fly({ ov, btn, back: true, tilt });
       settled(me.list, finish);
     });
   }
@@ -288,6 +301,7 @@ if (!window.gtFlight) window.gtFlight = (() => {
     const list = [go(el, frames.el), go(big, frames.big), go(side, frames.side), go($('.bs', big), frames.over), go($('.big-art, .big-blk', big), frames.over)];
     for (const n of big.querySelectorAll('.copy')) list.push(go(n, frames[n.dataset.end]));
     if (seal) list.push(go(seal, frames.seal));
+    list.push(...extras(big, { y: 30, x: 0 }, frames.over, { duration: LAND_MS, fill: 'both' }));
     list.push(part($('.sheet', ov), [{ opacity: 1 }, { opacity: 0 }], 0, .26, 'ease-out'));
     list.push(part($('.ov-bg', ov), [{ opacity: 1 }, { opacity: 0 }], .1, .55, 'ease-in-out'));
     // Neighbors slide over together, with their light, and are still before the box comes down.

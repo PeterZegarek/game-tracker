@@ -822,7 +822,7 @@ pub fn TwitchSteps(guide: bool) -> Element {
     };
     rsx! {
         if guide && part() == 1 {
-            p { class: "soft g-lead", "Covers, search and typical play times come from IGDB, a free game database that belongs to Twitch. Twitch gives you your own key for it. This is the longest step, and you only do it once." }
+            p { class: "soft g-lead", "Search and covers come from IGDB, a free game database that belongs to Twitch. Twitch gives you your own key for it. This is the longest step, and you only do it once." }
         }
         div { class: "g-parts",
             section { class: "g-part",

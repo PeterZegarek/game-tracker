@@ -42,13 +42,8 @@ fn styles() -> &'static str {
     &STYLES
 }
 
-const TILT_JS: &str = "if (!window.__tilt) { window.__tilt = true; document.addEventListener('mousemove', (e) => {
-  const ov = e.target.closest && e.target.closest('.ov'); if (!ov) return;
-  const b = ov.querySelector('.big'); if (!b || ov.matches('.flying, .still *') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const r = ov.getBoundingClientRect();
-  b.style.setProperty('--ry', (30 - ((e.clientX - r.left) / r.width - 0.3) * 50).toFixed(1) + 'deg');
-  b.style.setProperty('--rx', (((e.clientY - r.top) / r.height - 0.5) * -14).toFixed(1) + 'deg');
-}); }";
+/// The big box on a game's page turning toward the mouse.
+const TILT_JS: &str = include_str!("../../assets/tilt.js");
 
 /// Esc closes the top full-page view even when focus has fallen out of it,
 /// such as when the focused Move up button turns disabled. Focus goes back
@@ -81,9 +76,6 @@ pub fn open_how_long_to_beat(title: &str) {
     let query: String = title.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     open_in_browser(&format!("https://howlongtobeat.com/?q={query}"));
 }
-
-#[cfg(test)]
-pub use cabinet::typical_hours;
 
 /// Opens a web address in the normal browser, never in the app window.
 pub fn open_in_browser(url: &str) {
@@ -253,37 +245,6 @@ impl AppState {
         });
     }
 
-    /// Asks IGDB once how many people its saved times come from, so games
-    /// added before that was kept lose the unreliable ones. Games from an
-    /// import get their times this way too.
-    pub fn fill_reports(self) {
-        let creds = self.credentials();
-        let db = self.db();
-        // Up to 500, which is what fits in one answer.
-        let games = db.missing_counts().unwrap_or_default();
-        if games.is_empty() || creds.client_id.is_empty() || creds.client_secret.is_empty() {
-            return;
-        }
-        dioxus::dioxus_core::spawn_forever(async move {
-            let more = games.len() == 500;
-            let ids: Vec<i64> = games.iter().map(|(_, igdb_id)| *igdb_id).collect();
-            // Offline or a bad key: tried again at the next launch.
-            let Ok(found) = crate::igdb::times_to_beat(&creds, &ids).await else { return };
-            let times: Vec<_> = games
-                .into_iter()
-                .map(|(id, igdb_id)| (id, found.iter().find(|(g, _)| *g == igdb_id).map(|(_, t)| *t).unwrap_or_default()))
-                .collect();
-            // One save, off the window's thread: 50 separate ones froze the
-            // window for about 14 seconds on a hard disk.
-            if let Ok(Ok(())) = tokio::task::spawn_blocking(move || db.set_times_to_beat(&times)).await {
-                self.refresh();
-                if more {
-                    self.fill_reports();
-                }
-            }
-        });
-    }
-
     pub fn rating_display(&self) -> RatingDisplay {
         self.config.read().rating_display
     }
@@ -412,7 +373,6 @@ pub fn App() -> Element {
             state.modal.set(Some(Modal::Guide));
         }
         state.fill_colors();
-        state.fill_reports();
         state.check_steam(false);
         state.check_update();
         // The big box on a game's page turns with the mouse. Done in the page

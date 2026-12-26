@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 
-use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, reported_hours, score_label};
+use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, score_label};
 use super::detail::{BigBox, close_game};
 use super::steam::shows_steam;
 use super::{AppState, format_rating, today};
@@ -131,7 +131,6 @@ pub fn FinishGame(id: i64) -> Element {
         });
     };
 
-    let typical = reported_hours(&game).map(|h| format!("Most people take about {}", hours_text(h)));
     let steam_hours = game.steam_hours().filter(|_| shows_steam(state, &game));
     let typed = game.hours_from != HoursFrom::Steam;
     let color = color_of(&game);
@@ -305,9 +304,6 @@ pub fn FinishGame(id: i64) -> Element {
                                     }
                                 }
                             }
-                        }
-                        if let Some(t) = &typical {
-                            span { class: "soft", style: "padding-bottom: 12px; font-size: 15px", "{t}" }
                         }
                     }
                     if let Some(steam) = steam_hours {

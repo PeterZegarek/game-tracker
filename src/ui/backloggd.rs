@@ -252,7 +252,6 @@ impl Import {
         self.note.set(None);
         state.refresh();
         state.fill_colors();
-        state.fill_reports();
         Some(added)
     }
 

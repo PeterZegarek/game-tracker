@@ -3,14 +3,13 @@
 
 use dioxus::prelude::*;
 
-use super::cabinet::{ENOUGH_REPORTS, PAUSED_TEXT, SpineHours, color_of, hours_text, reported_hours, typical_hours};
+use super::cabinet::{PAUSED_TEXT, SpineHours, color_of, hours_text};
 use super::steam::{HoursSource, SteamSays, shows_steam};
 use super::{AppState, Modal, Rank, Rating, format_rating};
 use crate::config::RatingDisplay;
 use crate::cover_color;
 use crate::covers;
 use crate::db::{Game, HoursCategory, HoursFrom, Status};
-use crate::igdb;
 use crate::platforms::everyday_name;
 
 /// "1st", "2nd", "3rd", "11th"…
@@ -54,7 +53,41 @@ fn put_back(state: AppState, id: i64) {
     });
 }
 
-/// The big box: spine with the title and hours, then the cover.
+/// The corners of the cover, which the plastic edge follows.
+const CORNER: f64 = 14.0;
+
+/// The plastic edge of a case, as flat strips: top, corner, opening side,
+/// corner, bottom. Each has its style, and whether it's the opening side.
+fn edges(width: f64, height: f64) -> Vec<(String, bool)> {
+    const STEPS: i32 = 6;
+    let mut points = vec![(0.0, 0.0)];
+    for (x, y, from) in [(width - CORNER, CORNER, -90.0), (width - CORNER, height - CORNER, 0.0)] {
+        points.extend((0..=STEPS).map(|i| {
+            let (sin, cos) = (from + 90.0 * f64::from(i) / f64::from(STEPS)).to_radians().sin_cos();
+            (x + CORNER * cos, y + CORNER * sin)
+        }));
+    }
+    points.push((0.0, height));
+    points
+        .windows(2)
+        .map(|p| {
+            let ((x, y), dx, dy) = (p[0], p[1].0 - p[0].0, p[1].1 - p[0].1);
+            let (length, angle) = (dx.hypot(dy), dy.atan2(dx));
+            // Light comes from above. Short strips overlap a little, so no gap shows.
+            let dark = 0.04 + 0.13 * (1.0 - angle.cos());
+            let long = length > 2.0 * CORNER;
+            let length = if long { length } else { length + 0.7 };
+            let style = format!(
+                "width: {length:.2}px; --dark: {dark:.3}; transform: translate3d({x:.2}px, {y:.2}px, calc(var(--deep) * -1)) rotateZ({:.2}deg) rotateX(90deg)",
+                angle.to_degrees()
+            );
+            (style, long && dy > dx.abs())
+        })
+        .collect()
+}
+
+/// The big box, a solid case: spine with the title and hours, the cover, and a
+/// plastic edge. It never turns far enough to need a back. See tilt.js.
 #[component]
 pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
     let state = use_context::<AppState>();
@@ -68,12 +101,15 @@ pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
     let text = hours
         .map(|h| match kind {
             SpineHours::Mine => hours_text(h),
-            SpineHours::Typical => format!("~{}", hours_text(h)),
+            SpineHours::Guess => format!("~{}", hours_text(h)),
         })
         .unwrap_or_default();
     rsx! {
-        div { class: "fly", "aria-hidden": "true",
+        div { class: "fly", "aria-hidden": "true", style: "--deep: {spine}px; --c: {color}",
             div { class: "big", style: "width: {width}px; height: {height}px",
+                for (i, (style, opening)) in edges(width, height).into_iter().enumerate() {
+                    span { key: "{i}", class: if opening { "edge opening" } else { "edge" }, style }
+                }
                 span { class: "side", style: "width: {spine}px",
                     span {
                         class: "bs",
@@ -81,6 +117,7 @@ pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
                         b { class: "bs-title", "{game.title}" }
                         b { "{text}" }
                     }
+                    i { class: "shade" }
                 }
                 span { class: "front",
                     // Coplanar layers in a 3D box can draw in either order, so
@@ -92,6 +129,10 @@ pub fn BigBox(game: Game, height: f64, kind: SpineHours) -> Element {
                         None => rsx! {
                             span { class: "blk big-blk", style: "background: linear-gradient(150deg, #ffffff2e, #0004), {color}; color: {ink}", "{game.title}" }
                         },
+                    }
+                    span { class: "shine",
+                        i { class: "gloss" }
+                        i { class: "shade" }
                     }
                 }
                 if game.completed_100 {
@@ -114,7 +155,7 @@ pub fn GameDetail(id: i64) -> Element {
     let display = state.rating_display();
     let platforms = state.platforms();
     let ranked = state.check(db.ranked()).unwrap_or_default();
-    let kind = if game.status == Status::Finished { SpineHours::Mine } else { SpineHours::Typical };
+    let kind = if game.status == Status::Finished { SpineHours::Mine } else { SpineHours::Guess };
     let color = color_of(&game);
 
     if editing() {
@@ -165,10 +206,9 @@ pub fn GameDetail(id: i64) -> Element {
         facts.push(("Your time", t));
     }
     if game.status != Status::Finished
-        && let Some(h) = typical_hours(&game)
+        && let Some(h) = SpineHours::Guess.of(&game)
     {
-        let label = if reported_hours(&game) == Some(h) { "Typical" } else { "Your guess" };
-        facts.push((label, format!("about {}", hours_text(h).replace(" h", " hours"))));
+        facts.push(("Your guess", format!("about {}", hours_text(h).replace(" h", " hours"))));
     }
     if game.status != Status::Wishlist {
         let names: Vec<String> = game.owned_on.iter().filter_map(|p| platforms.tag(*p)).map(|t| everyday_name(&t.platform)).collect();
@@ -340,11 +380,10 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
     let id = game.id;
     // An editable copy, written to the database on Save.
     let mut draft = use_signal(|| game.clone());
-    let mut fetching = use_signal(|| false);
     let display = state.rating_display();
     let platforms = state.platforms();
     let g = draft();
-    let kind = if g.status == Status::Finished { SpineHours::Mine } else { SpineHours::Typical };
+    let kind = if g.status == Status::Finished { SpineHours::Mine } else { SpineHours::Guess };
     let color = color_of(&g);
     let base_games: Vec<Game> = state
         .check(state.db().all())
@@ -368,38 +407,6 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
             state.selected.set(None);
             state.refresh();
         }
-    };
-    let refresh_estimate = move |_| {
-        let Some(igdb_id) = draft().igdb_id else { return };
-        let creds = state.credentials();
-        fetching.set(true);
-        spawn(async move {
-            match igdb::time_to_beat(&creds, igdb_id).await {
-                Ok(ttb) => {
-                    let ttb = ttb.unwrap_or_default();
-                    state.check(state.db().set_time_to_beat(id, &ttb));
-                    let mut d = draft.write();
-                    d.ttb_hastily = ttb.hastily;
-                    d.ttb_normally = ttb.normally;
-                    d.ttb_completely = ttb.completely;
-                    d.ttb_count = Some(ttb.count.unwrap_or(0));
-                    if ttb == Default::default() {
-                        state.notify("The catalog has no typical times for this game yet");
-                    }
-                }
-                Err(message) => state.error(message),
-            }
-            fetching.set(false);
-        });
-    };
-
-    // What IGDB knows, in words, next to your own estimate.
-    let reported = reported_hours(&g).map(|h| hours_text(h).replace(" h", " hours"));
-    let igdb_says = match (&reported, g.ttb_count) {
-        (Some(h), Some(n)) => format!("IGDB says about {h}, from {n} people"),
-        (Some(h), None) => format!("IGDB says about {h}"),
-        (None, Some(1..ENOUGH_REPORTS)) => "Too few people told IGDB to trust its time".to_string(),
-        (None, _) => "IGDB has no time for it".to_string(),
     };
     let hltb_title = g.title.clone();
 
@@ -496,27 +503,20 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                             d.hours_category = if d.hours_category == Some(v) { None } else { Some(v) };
                         })}
                     }
-                    div { class: "row takes",
-                        label { class: "f", "How long it takes"
-                            input {
-                                r#type: "number",
-                                min: "0",
-                                step: "1",
-                                placeholder: "Your guess, in hours",
-                                value: g.my_estimate.map(|h| h.to_string()).unwrap_or_default(),
-                                onchange: move |e| draft.write().my_estimate = e.value().trim().parse::<f64>().ok().filter(|h| *h > 0.0),
-                            }
-                        }
-                        div { class: "soft typical",
-                            div { "{igdb_says}" }
-                            div { class: "row",
-                                if g.igdb_id.is_some() {
-                                    button { class: "credit-link", disabled: fetching(), onclick: refresh_estimate,
-                                        if fetching() { "Checking…" } else { "Check again" }
-                                    }
+                    // Only games you haven't finished show it.
+                    if g.status != Status::Finished {
+                        div { class: "row takes",
+                            label { class: "f", "How long it takes"
+                                input {
+                                    r#type: "number",
+                                    min: "0",
+                                    step: "1",
+                                    placeholder: "Your guess, in hours",
+                                    value: g.my_estimate.map(|h| h.to_string()).unwrap_or_default(),
+                                    onchange: move |e| draft.write().my_estimate = e.value().trim().parse::<f64>().ok().filter(|h| *h > 0.0),
                                 }
-                                button { class: "credit-link", onclick: move |_| super::open_how_long_to_beat(&hltb_title), "See HowLongToBeat" }
                             }
+                            button { class: "credit-link", onclick: move |_| super::open_how_long_to_beat(&hltb_title), "See HowLongToBeat" }
                         }
                     }
                     ColorPicker { game: g.clone(), on_pick: move |c: String| draft.write().cover_color = Some(c) }

@@ -57,16 +57,8 @@ struct CsvRow<'a> {
     is_dlc: bool,
     release_year: Option<i32>,
     igdb_id: Option<i64>,
-    typical_hours_rushed: Option<f64>,
-    typical_hours_normal: Option<f64>,
-    typical_hours_completionist: Option<f64>,
-    typical_hours_reports: Option<i64>,
     my_estimate_hours: Option<f64>,
     thoughts: &'a str,
-}
-
-fn hours(seconds: Option<i64>) -> Option<f64> {
-    seconds.map(|s| (s as f64 / 3600.0 * 10.0).round() / 10.0)
 }
 
 pub fn export_csv(db: &Db, data_folder: &Path) -> Result<PathBuf, String> {
@@ -100,10 +92,6 @@ pub fn export_csv(db: &Db, data_folder: &Path) -> Result<PathBuf, String> {
                 is_dlc: g.is_dlc,
                 release_year: g.release_year,
                 igdb_id: g.igdb_id,
-                typical_hours_rushed: hours(g.ttb_hastily),
-                typical_hours_normal: hours(g.ttb_normally),
-                typical_hours_completionist: hours(g.ttb_completely),
-                typical_hours_reports: g.ttb_count,
                 my_estimate_hours: g.my_estimate,
                 thoughts: &g.thoughts,
             })
