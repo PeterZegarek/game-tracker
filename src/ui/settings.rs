@@ -328,8 +328,12 @@ fn GameSearch() -> Element {
             "Game search"
             if !has_keys {
                 span { class: "state off", "Needs your keys" }
-            } else if problem.is_none() && !testing() {
-                {all_good("Connected")}
+            } else if !testing() {
+                if problem.is_some() {
+                    span { class: "state off", "Keys didn’t work" }
+                } else {
+                    {all_good("Connected")}
+                }
             }
         },
         rsx! {
