@@ -30,14 +30,15 @@ time it opens, and again under **How to get keys** in Settings.
 2. Choose **Register Your Application**. Any name works. For the OAuth Redirect URL enter
    `https://localhost` (it's never used), pick any category, and choose **Confidential**.
 3. Open the app you made, copy its **Client ID**, then press **New Secret** and copy the secret.
-4. In Game Tracker, open **Settings › Game search (IGDB)**, paste both and press **Save and test**.
+4. In Game Tracker, open **Settings › Games and accounts**, paste both and press **Save and test**.
 
 The keys stay in a settings file on your PC (`%APPDATA%\GameTracker\config\config.json`).
 
 ## Installing
 
-Download `GameTracker_x.y.z_x64-setup.exe` from **Releases** and run it. It installs for
-your user only and replaces any older version, but never touches your games.
+Download `GameTracker_x.y.z_x64-setup.exe` from **Releases** and run it. Pick the folder
+you want it in, and updates will stay there. It installs for your user only and replaces any
+older version, but never touches your games.
 
 Windows will warn that it doesn't recognize the app, because the installer isn't signed.
 Choose **More info**, then **Run anyway**. All the code is here if you'd like to check it first.
@@ -58,14 +59,14 @@ accepts updates signed by the author's key. New versions are tried out first, an
 
 ### Coming from Backloggd (optional)
 
-**Settings › Backloggd ratings** brings in the games you rated there. Backloggd has no export,
+**Backloggd ratings**, in **Settings › Games and accounts**, brings in the games you rated there. Backloggd has no export,
 so you open your games page in your browser and copy it (Ctrl+A, Ctrl+C), and the app reads the
 ratings from the copy. It only looks at the clipboard while that page of the app is open, never
 opens Backloggd itself, and leaves games that are already here as they are.
 
 ### Linking Steam (optional)
 
-**Settings › Steam games and hours** shows the games on your Steam account, adds the ones
+**Steam**, in **Settings › Games and accounts**, shows the games on your Steam account, adds the ones
 you check, and keeps their hours up to date. It needs your own Steam Web API key and your
 profile link. The key, your Steam id and your profile name are kept in the settings file on
 your PC. Each time the app opens it asks Steam for your games and playtime, and saves the

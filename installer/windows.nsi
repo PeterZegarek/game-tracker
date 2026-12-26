@@ -1,9 +1,10 @@
 ; Game Tracker installer: the Dioxus CLI's default NSIS template, plus
-;  - removes any earlier installed copy of the app before installing,
+;  - asks where to install, and remembers it for updates and later versions,
+;  - removes any earlier installed copy of the app first, so copies don't pile up,
 ;  - asks you to close the app first if it's running,
 ;  - run with /S /UPDATE by the app itself (src/update.rs): waits for the app to
 ;    close, replaces it in place and opens the new one,
-;  - always installs to the same folder (no folder page), so copies don't pile up.
+;  - uninstalling removes only the app's own files, since the folder is yours.
 ; Your games, backups and settings live elsewhere (your data folder and
 ; %APPDATA%\GameTracker), and nothing here touches them.
 
@@ -17,10 +18,15 @@ Name "{{product_name}}"
 OutFile "{{output_path}}"
 Unicode true
 {{#if install_mode_per_machine}}
-InstallDir "$PROGRAMFILES\{{product_name}}"
+!define USUAL_DIR "$PROGRAMFILES\{{product_name}}"
+InstallDir "${USUAL_DIR}"
 {{else}}
-InstallDir "$LOCALAPPDATA\Programs\{{product_name}}"
+!define USUAL_DIR "$LOCALAPPDATA\Programs\{{product_name}}"
+InstallDir "${USUAL_DIR}"
 {{/if}}
+; Where it's installed now, if it is. Updates go there too.
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 
 ; Request appropriate privileges
 {{#if install_mode_per_machine}}
@@ -61,6 +67,11 @@ VIAddVersionKey "LegalCopyright" "{{copyright}}"
 {{#if license}}
 !insertmacro MUI_PAGE_LICENSE "{{license}}"
 {{/if}}
+!define MUI_PAGE_HEADER_TEXT "Choose where to install"
+!define MUI_PAGE_HEADER_SUBTEXT "This is only for the app. Your games are kept in their own folder."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "Game Tracker goes in the folder below. To use another one, press Browse.$\r$\n$\r$\nIf that folder already has other things in it, a {{product_name}} folder is made inside it."
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckFolder
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
@@ -76,68 +87,6 @@ VIAddVersionKey "LegalCopyright" "{{copyright}}"
 
 ; 1 when the app is updating itself.
 Var Updating
-
-; Installer section
-Section "Install"
-    SetOutPath $INSTDIR
-
-    ; Install main binary
-    File "{{main_binary_path}}"
-
-    ; Install resources
-    {{#each staged_files}}
-    SetOutPath "$INSTDIR{{#if this.target_dir}}\{{this.target_dir}}{{/if}}"
-    File "{{this.source}}"
-    {{/each}}
-
-    SetOutPath $INSTDIR
-
-    ; Create uninstaller
-    WriteUninstaller "$INSTDIR\uninstall.exe"
-
-    ; Create Start Menu shortcuts
-    CreateDirectory "$SMPROGRAMS\{{start_menu_folder}}"
-    CreateShortcut "$SMPROGRAMS\{{start_menu_folder}}\{{product_name}}.lnk" "$INSTDIR\{{main_binary_name}}"
-    CreateShortcut "$SMPROGRAMS\{{start_menu_folder}}\Uninstall {{product_name}}.lnk" "$INSTDIR\uninstall.exe"
-
-    ; Create Desktop shortcut. An update leaves the desktop as it is, in case
-    ; you moved or deleted it.
-    ${If} $Updating == 0
-        CreateShortcut "$DESKTOP\{{product_name}}.lnk" "$INSTDIR\{{main_binary_name}}"
-    ${EndIf}
-
-    ; Write registry keys for Add/Remove Programs
-    WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" \
-        "DisplayName" "{{product_name}}"
-    WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" \
-        "UninstallString" '"$INSTDIR\uninstall.exe"'
-    WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" \
-        "DisplayVersion" "{{version}}"
-    {{#if publisher}}
-    WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" \
-        "Publisher" "{{publisher}}"
-    {{/if}}
-    WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" \
-        "InstallLocation" "$INSTDIR"
-
-    ; Get installed size
-    ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
-    IntFmt $0 "0x%08X" $0
-    WriteRegDWORD SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" \
-        "EstimatedSize" "$0"
-
-    {{#if install_webview}}
-    ; WebView2 installation
-    {{webview_install_code}}
-    {{/if}}
-
-    ; The app says how it went: it compares this version with its own.
-    ${If} $Updating == 1
-        Exec '"$INSTDIR\{{main_binary_name}}" --updated={{version}}'
-    ${EndIf}
-
-SectionEnd
-
 
 ; ---- Upgrade handling ----
 
@@ -178,41 +127,40 @@ SectionEnd
     ${Loop}
 !macroend
 
-; Removes an installed copy in folder $R0, if there is one. Only the app's own
-; folder, its shortcuts and its uninstall entry are removed.
+; Removes an installed copy in folder $R0, if there is one that this install
+; doesn't replace. Only the app's files, its shortcuts and its uninstall entry
+; are removed.
 Function RemoveCopyIn
     ${If} $R0 == ""
+    ${OrIf} $R0 == $INSTDIR
         Return
     ${EndIf}
     ${If} ${FileExists} "$R0\uninstall.exe"
         ExecWait '"$R0\uninstall.exe" /S _?=$R0'
         Delete "$R0\uninstall.exe"
     ${EndIf}
-    ${If} ${FileExists} "$R0\{{main_binary_name}}"
-        Delete "$R0\{{main_binary_name}}"
-    ${EndIf}
-    RMDir /r "$R0\assets"
+    Delete "$R0\{{main_binary_name}}"
     RMDir "$R0"
 FunctionEnd
 
-Function .onInit
-    SetShellVarContext current
-    StrCpy $Updating 0
-    ${GetParameters} $R1
-    ClearErrors
-    ${GetOptions} $R1 "/UPDATE" $R2
-    ${IfNot} ${Errors}
-        ; The new version goes over the old one, so there is always one installed.
-        StrCpy $Updating 1
-        !insertmacro WaitForFile
+; Removes only the app's files in $R0, when they aren't being replaced. Doesn't run
+; the uninstaller there: up to 0.8.4 it deleted everything else in the folder too.
+Function RemoveFilesIn
+    ${If} $R0 == ""
+    ${OrIf} $R0 == $INSTDIR
         Return
     ${EndIf}
-    !insertmacro WaitForAppToClose
-    ; The copy recorded in Add/Remove Programs, wherever it was installed.
-    ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" "InstallLocation"
-    Call RemoveCopyIn
-    ReadRegStr $R0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}" "InstallLocation"
-    Call RemoveCopyIn
+    ${If} ${FileExists} "$R0\{{main_binary_name}}"
+        Delete "$R0\{{main_binary_name}}"
+        Delete "$R0\uninstall.exe"
+        RMDir "$R0"
+    ${EndIf}
+FunctionEnd
+
+Function RemoveOtherCopies
+    ; Read first, as uninstalling removes them.
+    ReadRegStr $R5 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+    ReadRegStr $R6 HKLM "${UNINSTALL_KEY}" "InstallLocation"
     ; The usual install folders, under both spellings of the name.
     StrCpy $R0 "$LOCALAPPDATA\Programs\GameTracker"
     Call RemoveCopyIn
@@ -222,7 +170,131 @@ Function .onInit
     Call RemoveCopyIn
     StrCpy $R0 "$PROGRAMFILES64\Game Tracker"
     Call RemoveCopyIn
+    ; The copies recorded in Add/Remove Programs, wherever they are.
+    StrCpy $R0 $R5
+    Call RemoveFilesIn
+    StrCpy $R0 $R6
+    Call RemoveFilesIn
 FunctionEnd
+
+; Keeps the app out of a folder with other things in it: it gets its own inside.
+Function SettleFolder
+    ${If} $INSTDIR == "${USUAL_DIR}"
+    ${OrIf} ${FileExists} "$INSTDIR\{{main_binary_name}}"
+        Return
+    ${EndIf}
+    ${DirState} "$INSTDIR" $0
+    ${If} $0 == 1
+        ; A whole drive already ends with a backslash.
+        StrCpy $0 $INSTDIR 1 -1
+        ${If} $0 == "\"
+            StrCpy $INSTDIR $INSTDIR -1
+        ${EndIf}
+        StrCpy $INSTDIR "$INSTDIR\{{product_name}}"
+    ${EndIf}
+FunctionEnd
+
+; When you press Install on the folder page. The page reads its box again after
+; this, so the folder is only tried here and settled when installing starts.
+Function CheckFolder
+    Push $INSTDIR
+    Call SettleFolder
+    ; Some folders, such as Program Files, need an administrator.
+    ClearErrors
+    CreateDirectory "$INSTDIR"
+    FileOpen $0 "$INSTDIR\install-check.tmp" w
+    ${If} ${Errors}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Windows won't let Game Tracker install in$\r$\n$INSTDIR$\r$\n$\r$\nPick another folder."
+        Pop $INSTDIR
+        Abort
+    ${EndIf}
+    FileClose $0
+    Delete "$INSTDIR\install-check.tmp"
+    Pop $INSTDIR
+FunctionEnd
+
+Function .onInit
+    SetShellVarContext current
+    StrCpy $Updating 0
+    ${GetParameters} $R1
+    ClearErrors
+    ${GetOptions} $R1 "/UPDATE" $R2
+    ${IfNot} ${Errors}
+        StrCpy $Updating 1
+        !insertmacro WaitForFile
+        Return
+    ${EndIf}
+    !insertmacro WaitForAppToClose
+FunctionEnd
+
+; Installer section
+Section "Install"
+    ; Not before now, so closing the installer earlier leaves the app as it was.
+    ; An update goes over the old version, so there is always one installed.
+    ${If} $Updating == 0
+        !insertmacro WaitForAppToClose
+        Call SettleFolder
+        Call RemoveOtherCopies
+    ${EndIf}
+
+    SetOutPath $INSTDIR
+
+    ; Install main binary
+    File "{{main_binary_path}}"
+
+    ; Install resources
+    {{#each staged_files}}
+    SetOutPath "$INSTDIR{{#if this.target_dir}}\{{this.target_dir}}{{/if}}"
+    File "{{this.source}}"
+    {{/each}}
+
+    SetOutPath $INSTDIR
+
+    ; Create uninstaller
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+
+    ; Create Start Menu shortcuts
+    CreateDirectory "$SMPROGRAMS\{{start_menu_folder}}"
+    CreateShortcut "$SMPROGRAMS\{{start_menu_folder}}\{{product_name}}.lnk" "$INSTDIR\{{main_binary_name}}"
+    CreateShortcut "$SMPROGRAMS\{{start_menu_folder}}\Uninstall {{product_name}}.lnk" "$INSTDIR\uninstall.exe"
+
+    ; Create Desktop shortcut. An update leaves the desktop as it is, in case
+    ; you moved or deleted it.
+    ${If} $Updating == 0
+        CreateShortcut "$DESKTOP\{{product_name}}.lnk" "$INSTDIR\{{main_binary_name}}"
+    ${EndIf}
+
+    ; Write registry keys for Add/Remove Programs
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" \
+        "DisplayName" "{{product_name}}"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" \
+        "UninstallString" '"$INSTDIR\uninstall.exe"'
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" \
+        "DisplayVersion" "{{version}}"
+    {{#if publisher}}
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" \
+        "Publisher" "{{publisher}}"
+    {{/if}}
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" \
+        "InstallLocation" "$INSTDIR"
+
+    ; Get installed size
+    ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+    IntFmt $0 "0x%08X" $0
+    WriteRegDWORD SHCTX "${UNINSTALL_KEY}" \
+        "EstimatedSize" "$0"
+
+    {{#if install_webview}}
+    ; WebView2 installation
+    {{webview_install_code}}
+    {{/if}}
+
+    ; The app says how it went: it compares this version with its own.
+    ${If} $Updating == 1
+        Exec '"$INSTDIR\{{main_binary_name}}" --updated={{version}}'
+    ${EndIf}
+
+SectionEnd
 
 Function un.onInit
     SetShellVarContext current
@@ -234,8 +306,14 @@ FunctionEnd
 
 ; Uninstaller section
 Section "Uninstall"
-    ; Remove files
-    RMDir /r "$INSTDIR"
+    ; Remove files. Only the app's own, never everything in the folder: it may be
+    ; one you keep other things in.
+    {{#each staged_files}}
+    !error "Remove {{this.source}} here too, now that the installer adds it."
+    {{/each}}
+    Delete "$INSTDIR\{{main_binary_name}}"
+    Delete "$INSTDIR\uninstall.exe"
+    RMDir "$INSTDIR"
 
     ; Remove Start Menu items
     RMDir /r "$SMPROGRAMS\{{start_menu_folder}}"
@@ -244,5 +322,5 @@ Section "Uninstall"
     Delete "$DESKTOP\{{product_name}}.lnk"
 
     ; Remove registry keys
-    DeleteRegKey SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{bundle_id}}"
+    DeleteRegKey SHCTX "${UNINSTALL_KEY}"
 SectionEnd

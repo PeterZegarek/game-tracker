@@ -3,6 +3,7 @@
 # offers the release marked "latest", so nobody gets a new version until it was
 # tried: then edit the release on GitHub, untick "Set as a pre-release" and tick
 # "Set as the latest release". Users get the very file that was tried.
+# To skip that and give it to everyone right away, run it with "latest" ticked.
 # Runs when a version tag like v0.2.0 is pushed, or by hand from the Actions tab
 # (Actions > Windows installer > Run workflow).
 name: Windows installer
@@ -11,6 +12,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      latest:
+        description: Give it to everyone right away, without trying it first
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,6 +52,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force installer | Out-Null
           Get-ChildItem target\dx -Recurse -Filter *-setup.exe | Copy-Item -Destination installer
+
+      - name: Try installing, moving, updating and uninstalling
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          # The last version whose uninstaller emptied its whole folder.
+          Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/v0.8.4/GameTracker_0.8.4_x64-setup.exe" -OutFile "$env:RUNNER_TEMP\old-setup.exe"
+          ./installer/test.ps1 (Get-ChildItem installer\*-setup.exe).FullName "$env:RUNNER_TEMP\old-setup.exe"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -103,16 +117,16 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', needs.build.outputs.version) }}
           target_commitish: ${{ github.ref_name }}
           draft: false
-          prerelease: true
-          make_latest: false
+          prerelease: ${{ !inputs.latest }}
+          make_latest: ${{ inputs.latest || false }}
           fail_on_unmatched_files: true
           files: |
             installer-out/*.exe
             installer-out/update.json
             installer-out/update.json.sig
           body: |
-            **Installing:** run the setup file. Windows will warn that it doesn't recognize the app, because the installer isn't signed. Choose **More info**, then **Run anyway**. From 0.7.0 on, the app offers newer versions itself with an **Update** button.
+            **Installing:** run the setup file and pick a folder. Windows will warn that it doesn't recognize the app, because the installer isn't signed. Choose **More info**, then **Run anyway**. From 0.7.0 on, the app offers newer versions itself with an **Update** button.
 
             **Searching for games** needs your own free Twitch keys. Sign in at https://dev.twitch.tv/console/apps (Twitch asks you to turn on two-factor sign-in first), register an app with the redirect URL `https://localhost` and type Confidential, then paste its Client ID and a new secret into the app. It walks you through this the first time it opens. Without keys you can still add games by hand.
 
-            Your games stay on your own PC; only game searches and covers go online, plus Steam hours if you link Steam (optional, in **Settings › Steam games and hours**) and a check for newer versions. Game info and covers come from [IGDB](https://www.igdb.com).
+            Your games stay on your own PC; only game searches and covers go online, plus Steam hours if you link Steam (optional, in **Settings › Games and accounts**) and a check for newer versions. Game info and covers come from [IGDB](https://www.igdb.com).
