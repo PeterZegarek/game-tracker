@@ -212,6 +212,10 @@ pub fn GameBox(
     /// Only to look at, for the sample shelf in Settings.
     #[props(default)]
     sample: bool,
+    /// Shows the cover right away instead of a moment later, for a page that
+    /// swaps its boxes.
+    #[props(default)]
+    at_once: bool,
     /// For picking several: a round check in the corner, filled when it's on.
     checked: Option<bool>,
     /// Runs once the cover shows, so it's downloaded.
@@ -245,14 +249,13 @@ pub fn GameBox(
                 src,
                 alt: "",
                 draggable: "false",
-                loading: "lazy",
-                decoding: "async",
+                loading: if at_once { "eager" } else { "lazy" },
+                decoding: if at_once { "sync" } else { "async" },
                 onload: move |_| if let Some(on_cover) = on_cover { on_cover.call(()) },
             }
         }
     };
 
-    let common_class = class.clone();
     let tags = [game.is_dlc.then_some("DLC"), tag.as_deref()].into_iter().flatten().collect::<Vec<_>>().join("|");
     let body = if spot.front {
         let spine = shelf::spine_width(hours);
@@ -297,16 +300,22 @@ pub fn GameBox(
         format!("height: {height}px; width: {width}px; margin-right: {margin}px; background-color: {spine_bg}; color: {ink}")
     };
 
+    // Only to look at, and often inside something that can be pressed.
+    if sample && on_pick.is_none() {
+        return rsx! {
+            span { class, style, "aria-hidden": "true", {body} }
+        };
+    }
+
     rsx! {
         button {
-            class: common_class,
+            class,
             style,
             "aria-label": "{label}",
             title: if spot.front && game.cover_url.is_some() { None } else { Some(game.title.clone()) },
             draggable: "false",
             // The scripts find a game's real box by this, so a sample has none.
             "data-box": if sample { None } else { Some(id) },
-            tabindex: if sample { Some("-1") } else { None },
             role: checked.map(|_| "checkbox"),
             "aria-checked": checked.map(|on| if on { "true" } else { "false" }),
             "data-drag": if drag { Some("") } else { None },
@@ -317,7 +326,6 @@ pub fn GameBox(
             "data-tags": "{tags}",
             onclick: move |_| match on_pick {
                 Some(pick) => pick.call(id),
-                None if sample => {}
                 None => state.selected.set(Some(id)),
             },
             {body}
@@ -360,6 +368,8 @@ pub fn Shelf(
     on_pick: Option<EventHandler<i64>>,
     /// Keeps the edge lit, as if something were being dragged here.
     aim: Option<bool>,
+    /// A button at the end of the edge.
+    tool: Option<Element>,
     /// Replaces the row's padding and height.
     line_style: Option<String>,
     on_drop: EventHandler<(i64, Option<i64>)>,
@@ -492,6 +502,7 @@ pub fn Shelf(
                             if let Some(hint) = &hint {
                                 span { class: "soft", "{hint}" }
                             }
+                            {tool.clone()}
                         }
                     }
                 }

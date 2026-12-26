@@ -6,6 +6,7 @@ mod config;
 mod cover_color;
 mod covers;
 mod db;
+mod duel;
 mod export;
 mod igdb;
 mod platforms;

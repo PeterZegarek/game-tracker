@@ -485,13 +485,13 @@ fn Data() -> Element {
 
 #[component]
 fn Help() -> Element {
-    let state = use_context::<AppState>();
+    let mut state = use_context::<AppState>();
     rsx! {
         div { class: "opts",
             {row(
                 rsx! { "Version {crate::update::VERSION}" },
                 rsx! { span { class: "soft", "The app looks for a newer one each time it opens." } },
-                rsx! {},
+                rsx! { button { class: "btn", onclick: move |_| state.modal.set(Some(Modal::News(false))), "What’s new" } },
                 None,
             )}
             Switch {

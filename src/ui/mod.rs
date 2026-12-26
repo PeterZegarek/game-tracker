@@ -5,16 +5,19 @@ mod add;
 mod backloggd;
 mod cabinet;
 mod detail;
+mod duel;
 mod finish;
 mod guide;
 mod home;
 mod import;
 mod lists;
+mod news;
 mod picker;
 mod settings;
 mod share;
 mod steam;
 mod update;
+mod years;
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -110,6 +113,10 @@ pub enum Modal {
     Backloggd,
     /// Downloading and installing a newer version.
     Update,
+    /// "Which is better?" for a score's shelf.
+    Sort(i64),
+    /// What's new, and whether it opened by itself after an update.
+    News(bool),
 }
 
 /// State shared by the whole app. Signals are cheap handles, so this is `Copy`.
@@ -134,6 +141,9 @@ pub struct AppState {
     pub linking: Signal<Option<crate::steam::Link>>,
     /// A newer version of the app, once one is found.
     pub update: Signal<Option<crate::update::Release>>,
+    /// The year Rankings shows, and whether its dropdown is open.
+    pub year: Signal<years::Year>,
+    pub year_menu: Signal<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -326,6 +336,8 @@ pub fn App() -> Element {
         keys_problem: Signal::new(None),
         linking: Signal::new(None),
         update: Signal::new(None),
+        year: Signal::new(years::Year::All),
+        year_menu: Signal::new(false),
     });
 
     // Covers are served from the data folder's cache, downloading on first use.
@@ -371,6 +383,10 @@ pub fn App() -> Element {
         state.check(state.db().init());
         if guide::is_wanted(state) {
             state.modal.set(Some(Modal::Guide));
+        } else if crate::update::is_big_step(&state.config.peek().saved_by, crate::update::VERSION) {
+            state.modal.set(Some(Modal::News(true)));
+            // Saving notes this version, so it only opens once.
+            state.change_config(|_| {});
         }
         state.fill_colors();
         state.check_steam(false);
@@ -418,6 +434,8 @@ pub fn App() -> Element {
                 Some(Modal::SteamImport) => rsx! { import::SteamImport {} },
                 Some(Modal::Backloggd) => rsx! { backloggd::BackloggdImport {} },
                 Some(Modal::Update) => rsx! { update::UpdatePage {} },
+                Some(Modal::Sort(score)) => rsx! { duel::Duel { key: "{score}", score } },
+                Some(Modal::News(updated)) => rsx! { news::WhatsNew { updated } },
                 None => rsx! {},
             }
             ToastView {}

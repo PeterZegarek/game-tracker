@@ -6,6 +6,7 @@ use base64::Engine;
 use dioxus::prelude::*;
 
 use super::AppState;
+use super::years::Year;
 use crate::share::{self, DEFAULT_TITLE, Packed};
 
 /// Which switches a picture was drawn with: (Hours, Light strip).
@@ -25,13 +26,23 @@ pub fn ShareImage() -> Element {
     let mut failed = use_signal(|| None::<String>);
     // Starts from the app's Hours setting; changing it here only changes the picture.
     let mut hours_on = use_signal(|| !state.config.peek().hide_hours);
-    let mut title = use_signal(|| state.config.peek().share_title.clone());
+    // With a year picked on Rankings, it's that year's picture. Its title isn't kept.
+    let year = use_hook(|| match *state.year.peek() {
+        Year::In(year) => Some(year),
+        _ => None,
+    });
+    let usual = use_hook(|| year.map_or(DEFAULT_TITLE.to_string(), |y| format!("My {y}")));
+    let mut title = use_signal(|| if year.is_some() { String::new() } else { state.config.peek().share_title.clone() });
     let strip_on = state.config.read().share_light_strip;
     let look = (hours_on(), strip_on);
 
     // Off the UI thread and one at a time: the picture you see first, then the
     // other switch settings, so flipping a switch shows one that's ready.
-    let ranked = use_hook(|| Arc::new(state.check(state.db().ranked()).unwrap_or_default()));
+    let ranked = use_hook(|| {
+        let mut games = state.check(state.db().ranked()).unwrap_or_default();
+        games.retain(|g| year.is_none() || g.year() == year);
+        Arc::new(games)
+    });
     // The first picture is on the page, so the spinner can go.
     let mut showing = use_signal(|| false);
     let for_drawing = ranked.clone();
@@ -67,6 +78,9 @@ pub fn ShareImage() -> Element {
     });
 
     let keep_title = move || {
+        if year.is_some() {
+            return;
+        }
         let text = title.peek().trim().to_string();
         let text = if text == DEFAULT_TITLE { String::new() } else { text };
         if text != state.config.peek().share_title {
@@ -96,13 +110,20 @@ pub fn ShareImage() -> Element {
         }
     };
 
+    // What's written on the picture.
+    let words_now = {
+        let usual = usual.clone();
+        move || Some(title.peek().trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| usual.clone())
+    };
+
     let mut copying = use_signal(|| false);
+    let words = words_now.clone();
     let copy = move |_| {
         if copying() {
             return;
         }
         copying.set(true);
-        let words = title.peek().clone();
+        let words = words();
         spawn(async move {
             let image = match picture().await {
                 Ok(d) => tokio::task::spawn_blocking(move || d.picture.titled(&words)).await.map_err(|e| e.to_string()).and_then(|r| r),
@@ -116,11 +137,14 @@ pub fn ShareImage() -> Element {
     };
 
     let save = move |_| {
-        let words = title.peek().clone();
+        let words = words_now();
         let folder = state.config.read().data_folder().join("exports");
         spawn(async move {
             let _ = std::fs::create_dir_all(&folder);
-            let name = format!("game-rankings-{}.png", chrono::Local::now().format("%Y-%m-%d"));
+            let name = match year {
+                Some(year) => format!("games-of-{year}.png"),
+                None => format!("game-rankings-{}.png", chrono::Local::now().format("%Y-%m-%d")),
+            };
             let Some(file) = rfd::AsyncFileDialog::new()
                 .set_title("Save rankings image")
                 .set_directory(&folder)
@@ -195,20 +219,20 @@ pub fn ShareImage() -> Element {
                                 "aria-hidden": if d.look == shown.look { "false" } else { "true" },
                             }
                         }
-                        {title_button(&shown.picture, title)}
+                        {title_button(&shown.picture, title, usual.clone())}
                     } else if let Some(e) = failed() {
                         p { class: "soft", "Couldn't make the image: {e}" }
                     }
                 }
                 div { class: "share-side",
                     h2 { "Show off the cabinet" }
-                    p { class: "soft", "Every rated game, best first, on one tall picture." }
+                    p { class: "soft", if let Some(year) = year { "Your {year}, best first, on one tall picture." } else { "Every rated game, best first, on one tall picture." } }
                     label { class: "share-label", r#for: "share-title", "Title on the picture" }
                     div { class: "share-field",
                         input {
                             id: "share-title",
                             maxlength: "40",
-                            placeholder: DEFAULT_TITLE,
+                            placeholder: "{usual}",
                             autocomplete: "off",
                             value: "{title}",
                             oninput: move |e| title.set(e.value()),
@@ -221,7 +245,7 @@ pub fn ShareImage() -> Element {
                         }
                         if !title().is_empty() {
                             button {
-                                "aria-label": "Go back to {DEFAULT_TITLE}",
+                                "aria-label": "Go back to {usual}",
                                 onclick: move |_| {
                                     title.set(String::new());
                                     keep_title();
@@ -269,8 +293,9 @@ pub fn ShareImage() -> Element {
 
 /// The title on the preview: a button that jumps to the field. Its pencil and
 /// underline are only on the page, never on the picture itself.
-fn title_button(picture: &Packed, mut title: Signal<String>) -> Element {
-    let (line, size) = picture.title_css(&title.read());
+fn title_button(picture: &Packed, mut title: Signal<String>, usual: String) -> Element {
+    let words = title.read().clone();
+    let (line, size) = picture.title_css(if words.trim().is_empty() { &usual } else { &words });
     rsx! {
         button {
             class: "share-title",
@@ -279,7 +304,7 @@ fn title_button(picture: &Packed, mut title: Signal<String>) -> Element {
             style: "font-size: {size}cqw",
             onclick: move |_| {
                 if title.peek().is_empty() {
-                    title.set(DEFAULT_TITLE.to_string());
+                    title.set(usual.clone());
                 }
                 // After the words above are in the field.
                 document::eval(

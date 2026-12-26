@@ -1,6 +1,7 @@
 //! "You finished": pick a score and the box lands last on that real shelf.
 //! Drag it along the shelf, click a neighbor to go before it, or use Move up
-//! and Move down. Hours, thoughts, dates and 100% wait behind pills.
+//! and Move down, or compare it with the others. Hours, thoughts, dates, a
+//! year and 100% wait behind pills.
 
 use std::time::Duration;
 
@@ -8,7 +9,9 @@ use dioxus::prelude::*;
 
 use super::cabinet::{Shelf, ShelfKey, Sizes, SpineHours, color_of, hours_text, score_label};
 use super::detail::{BigBox, close_game};
+use super::duel::Duel;
 use super::steam::shows_steam;
+use super::years::{Year, YearLock, YearPills, this_year};
 use super::{AppState, format_rating, today};
 use crate::config::RatingDisplay;
 use crate::db::{Game, HoursCategory, HoursFrom, Status};
@@ -32,6 +35,12 @@ pub fn FinishGame(id: i64) -> Element {
     let mut typing = use_signal(|| None::<Option<f64>>);
     let mut show_thoughts = use_signal(|| false);
     let mut show_dates = use_signal(|| false);
+    let mut show_year = use_signal(|| draft.peek().as_ref().is_some_and(|g| g.finish_year.is_some()));
+    // The finish date it had before, if any.
+    let first_end = use_hook(|| draft.peek().as_ref().and_then(|g| g.end_date.clone()));
+    // "Which is better?" is open, and whether it found the place.
+    let mut comparing = use_signal(|| false);
+    let mut compared = use_signal(|| false);
     let mut saving = use_signal(|| false);
 
     // Steam's newest total comes in while this page is open. A number typed
@@ -97,7 +106,8 @@ pub fn FinishGame(id: i64) -> Element {
         let Some(mut game) = draft().filter(|_| !saving()) else { return };
         saving.set(true);
         game.status = Status::Finished;
-        if game.end_date.as_deref().unwrap_or("").is_empty() {
+        // A year on its own stays without a date.
+        if game.year().is_none() {
             game.end_date = Some(today());
         }
         game.rating = if with_score { score() } else { None };
@@ -116,6 +126,10 @@ pub fn FinishGame(id: i64) -> Element {
                 state.check(db.place_in_score(id, Some(s), before));
             }
             state.view.set(super::View::Rankings);
+            // It has to be on the page to land there.
+            if !matches!(*state.year.peek(), Year::In(year) if Some(year) == game.year()) {
+                state.year.set(Year::All);
+            }
             state.refresh();
             if flies {
                 let shelve = document::eval(&format!("return await window.gtFlight.shelve({id})"));
@@ -129,6 +143,27 @@ pub fn FinishGame(id: i64) -> Element {
             state.modal.set(None);
             close_game(state, id);
         });
+    };
+
+    let open_dates = move |_| {
+        show_dates.toggle();
+        if let Some(g) = draft.write().as_mut() {
+            // Today, unless it only gets a year. Closing them takes it back.
+            g.end_date = match (show_dates(), g.year()) {
+                (true, None) => Some(today()),
+                (true, Some(_)) => return,
+                (false, _) => first_end.clone(),
+            };
+        }
+    };
+    let pick_year = move |year: Option<i32>| {
+        if let Some(g) = draft.write().as_mut() {
+            // This year is what today's date gives it anyway.
+            g.finish_year = year.filter(|y| *y != this_year() && g.finish_year != Some(*y));
+            if show_dates() && g.finish_year.is_none() {
+                g.end_date = Some(today());
+            }
+        }
     };
 
     let steam_hours = game.steam_hours().filter(|_| shows_steam(state, &game));
@@ -145,6 +180,7 @@ pub fn FinishGame(id: i64) -> Element {
     rsx! {
         div {
             class: "ov fin-ov",
+            inert: if comparing() { Some("true") } else { None },
             tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
@@ -178,6 +214,7 @@ pub fn FinishGame(id: i64) -> Element {
                             onclick: move |_| {
                                 score.set(Some(s));
                                 position.set(None);
+                                compared.set(false);
                             },
                             match display {
                                 RatingDisplay::OutOfTen => rsx! { "{s}" },
@@ -207,36 +244,56 @@ pub fn FinishGame(id: i64) -> Element {
                         on_pick: move |picked: i64| {
                             if let Some(n) = pick_ids.iter().position(|x| *x == picked) {
                                 position.set(Some(n));
+                                compared.set(false);
                             }
                         },
                         on_drop: move |(dragged, before): (i64, Option<i64>)| {
                             if dragged == id && score().is_some() {
                                 let n = before.and_then(|b| other_ids.iter().position(|x| *x == b)).unwrap_or(other_ids.len());
                                 position.set(Some(n));
+                                compared.set(false);
                             }
                         },
                     }
                 }
                 div { class: "row", style: "margin: 16px 0 30px",
+                    if others.len() > 1 {
+                        button { class: "btn", onclick: move |_| comparing.set(true), "Which is better?" }
+                    }
                     button {
                         class: if score().is_some() && index > 0 { "btn" } else { "btn off" },
                         disabled: score().is_none() || index == 0,
-                        onclick: move |_| position.set(Some(index.saturating_sub(1))),
+                        onclick: move |_| {
+                            position.set(Some(index.saturating_sub(1)));
+                            compared.set(false);
+                        },
                         "Move up"
                     }
                     button {
                         class: if score().is_some() && index < others.len() { "btn" } else { "btn off" },
                         disabled: score().is_none() || index >= others.len(),
-                        onclick: move |_| position.set(Some(index + 1)),
+                        onclick: move |_| {
+                            position.set(Some(index + 1));
+                            compared.set(false);
+                        },
                         "Move down"
                     }
-                    span { class: "soft", style: "font-size: 15px; margin-left: 8px", "It starts last. Drag it along the shelf, or leave it and sort it out later." }
+                    span { class: "soft", style: "font-size: 15px; margin-left: 8px", 
+                        if compared() {
+                            "Placed by your picks."
+                        } else if others.len() > 1 {
+                            "It starts last. Compare it, drag it, or leave it for later."
+                        } else {
+                            "It starts last. Drag it along the shelf, or leave it and sort it out later."
+                        }
+                    }
                 }
                 div { class: "row",
                     span { style: "font-weight: 800; font-size: 17px; margin-right: 6px", "Add if you like" }
                     button { class: toggle(show_hours()), "aria-pressed": "{show_hours()}", onclick: move |_| show_hours.toggle(), "Hours" }
                     button { class: toggle(show_thoughts()), "aria-pressed": "{show_thoughts()}", onclick: move |_| show_thoughts.toggle(), "Thoughts" }
-                    button { class: toggle(show_dates()), "aria-pressed": "{show_dates()}", onclick: move |_| show_dates.toggle(), "Dates" }
+                    button { class: toggle(show_dates()), "aria-pressed": "{show_dates()}", onclick: open_dates, "Dates" }
+                    button { class: toggle(show_year()), "aria-pressed": "{show_year()}", onclick: move |_| show_year.toggle(), "Year" }
                     button {
                         class: toggle(game.completed_100),
                         "aria-pressed": "{game.completed_100}",
@@ -324,6 +381,22 @@ pub fn FinishGame(id: i64) -> Element {
                         }
                     }
                 }
+                if show_year() {
+                    div { class: "f", style: "margin-top: 18px", "Year"
+                        if game.has_end_date() {
+                            YearLock { game: game.clone() }
+                        } else {
+                            YearPills { value: Some(game.finish_year.unwrap_or_else(this_year)), on_pick: pick_year }
+                            span { class: "soft year-note", role: "status",
+                                if let Some(year) = game.finish_year {
+                                    "Saves just {year}, with no finish date."
+                                } else {
+                                    "It saves today as the finish date. Finished it earlier? Pick the year and it saves just that."
+                                }
+                            }
+                        }
+                    }
+                }
                 if show_dates() {
                     div { class: "row", style: "gap: 16px; margin-top: 18px; align-items: flex-start",
                         label { class: "f", "Started"
@@ -340,7 +413,7 @@ pub fn FinishGame(id: i64) -> Element {
                         label { class: "f", "Finished"
                             input {
                                 r#type: "date",
-                                value: game.end_date.clone().filter(|d| !d.is_empty()).unwrap_or_else(today),
+                                value: game.end_date.clone().unwrap_or_default(),
                                 oninput: move |e| {
                                     if let Some(g) = draft.write().as_mut() {
                                         g.end_date = Some(e.value());
@@ -362,6 +435,19 @@ pub fn FinishGame(id: i64) -> Element {
             }
             // The box that flies to the shelf, hidden until then.
             div { class: "lander", BigBox { game: game.clone(), height: 440.0, kind: SpineHours::Mine } }
+        }
+        if let Some(s) = score().filter(|_| comparing()) {
+            Duel {
+                score: s,
+                entrant: game.clone(),
+                on_place: move |place: Option<usize>| {
+                    if place.is_some() {
+                        position.set(place);
+                        compared.set(true);
+                    }
+                    comparing.set(false);
+                },
+            }
         }
     }
 }

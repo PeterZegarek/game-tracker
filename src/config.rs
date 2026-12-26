@@ -57,6 +57,8 @@ pub struct Config {
     pub no_animations: bool,
     /// Offers versions that are still being tried out (src/update.rs).
     pub test_versions: bool,
+    /// The version of the app that last saved this. Empty before 0.9.0.
+    pub saved_by: String,
 }
 
 impl Config {
@@ -82,6 +84,7 @@ impl Config {
 
     fn to_json(&self) -> Result<String, String> {
         let mut config = self.clone();
+        config.saved_by = crate::update::VERSION.to_string();
         config.ranks = config.rating_display == RatingDisplay::Ranks;
         if config.ranks {
             config.rating_display = RatingDisplay::OutOfTen;

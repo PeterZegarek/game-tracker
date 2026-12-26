@@ -180,9 +180,30 @@ pub struct Game {
     /// The game on Steam it's matched to, and Steam's total at the last check.
     pub steam_appid: Option<i64>,
     pub steam_minutes: Option<i64>,
+    /// The year it was finished, picked without a date. A finish date sets the
+    /// year instead, and this goes when one is saved. See `year`.
+    pub finish_year: Option<i32>,
 }
 
 impl Game {
+    /// Whether the finish date decides the year.
+    pub fn has_end_date(&self) -> bool {
+        non_empty(&self.end_date).is_some()
+    }
+
+    /// The year it was finished: from the finish date, or else the one picked.
+    pub fn year(&self) -> Option<i32> {
+        match non_empty(&self.end_date) {
+            Some(date) => date.split('-').next()?.parse().ok(),
+            None => self.finish_year,
+        }
+    }
+
+    /// Whether it stands on Rankings, which is where years show.
+    pub fn on_rankings(&self) -> bool {
+        self.rating.is_some() || self.status == Status::Finished
+    }
+
     /// Steam's total in hours, to a tenth. None if it was never played there.
     pub fn steam_hours(&self) -> Option<f64> {
         self.steam_minutes.and_then(crate::steam::hours)
@@ -320,12 +341,14 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE games ADD COLUMN steam_appid INTEGER;
     ALTER TABLE games ADD COLUMN steam_minutes INTEGER;
     UPDATE games SET hours_from = 'typed' WHERE hours IS NOT NULL;",
+    // v6: a year picked for a game without a finish date.
+    "ALTER TABLE games ADD COLUMN finish_year INTEGER;",
 ];
 
 const SELECT_GAME: &str = "SELECT id, igdb_id, title, cover_url, release_year, owned_on, catalog_platforms, status,
     backlog_pos, rating, rank_in_score, hours, hours_category, thoughts, start_date, end_date,
     completed_100, is_dlc, parent_id, my_estimate,
-    created_at, updated_at, cover_color, hours_from, steam_appid, steam_minutes FROM games";
+    created_at, updated_at, cover_color, hours_from, steam_appid, steam_minutes, finish_year FROM games";
 
 fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
     let status: String = row.get("status")?;
@@ -357,6 +380,7 @@ fn game_from_row(row: &Row) -> rusqlite::Result<Game> {
         hours_from: HoursFrom::parse(&row.get::<_, String>("hours_from")?),
         steam_appid: row.get("steam_appid")?,
         steam_minutes: row.get("steam_minutes")?,
+        finish_year: row.get("finish_year")?,
     })
 }
 
@@ -634,6 +658,7 @@ impl Db {
                 parent_id = ?15, cover_color = COALESCE(?16, cover_color),
                 my_estimate = ?17, hours_from = ?18, steam_appid = ?19,
                 steam_minutes = CASE WHEN steam_appid IS ?19 THEN steam_minutes ELSE ?20 END,
+                finish_year = ?21,
                 updated_at = datetime('now')
              WHERE id = ?1",
             params![
@@ -658,6 +683,7 @@ impl Db {
                 // None is a copy from before a check matched it.
                 game.steam_appid.or(old.steam_appid),
                 game.steam_minutes,
+                game.finish_year.filter(|_| !game.has_end_date()),
             ],
         )
         .map_err(err)?;
@@ -751,6 +777,16 @@ impl Db {
             for (position, id) in ids_in_order.iter().enumerate() {
                 stmt.execute(params![position as i64, id]).map_err(err)?;
             }
+        }
+        tx.commit().map_err(err)
+    }
+
+    /// Puts games in a year. Ones with a finish date keep the year it sets.
+    pub fn set_finish_year(&self, ids: &[i64], year: i32) -> DbResult<()> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(err)?;
+        for id in ids {
+            tx.execute("UPDATE games SET finish_year = ?2 WHERE id = ?1 AND COALESCE(end_date, '') = ''", params![id, year]).map_err(err)?;
         }
         tx.commit().map_err(err)
     }
@@ -863,7 +899,7 @@ impl Db {
             game.rating = score;
             if game.status != Status::Finished && game.status != Status::Dropped && score.is_some() {
                 // Dropping the game you're playing on a score finishes it today.
-                if game.status == Status::Playing && non_empty(&game.end_date).is_none() {
+                if game.status == Status::Playing && game.year().is_none() {
                     game.end_date = Some(chrono::Local::now().format("%Y-%m-%d").to_string());
                 }
                 game.status = Status::Finished;
@@ -1179,6 +1215,42 @@ mod tests {
             ..Default::default()
         };
         db.insert(&game, status).unwrap()
+    }
+
+    #[test]
+    fn a_finish_date_sets_the_year_and_a_picked_one_gives_way() {
+        let db = temp_db();
+        let id = add(&db, "A", Status::Finished);
+        let get = || db.get(id).unwrap().unwrap();
+        assert_eq!(get().year(), None);
+        db.set_finish_year(&[id], 2024).unwrap();
+        assert_eq!((get().year(), get().has_end_date()), (Some(2024), false));
+
+        let dated = Game { end_date: Some("2025-08-03".into()), ..get() };
+        assert_eq!(dated.year(), Some(2025));
+        db.update(&dated).unwrap();
+        assert_eq!((get().year(), get().finish_year), (Some(2025), None));
+        db.set_finish_year(&[id], 2020).unwrap();
+        assert_eq!(get().finish_year, None);
+
+        // Clearing the date, which the form does with an empty one, lets go.
+        db.update(&Game { end_date: Some(String::new()), ..get() }).unwrap();
+        assert_eq!(get().year(), None);
+        // A start date alone says nothing.
+        db.update(&Game { start_date: Some("2023-01-01".into()), ..get() }).unwrap();
+        assert_eq!(get().year(), None);
+    }
+
+    #[test]
+    fn dropping_a_game_with_a_year_on_a_score_adds_no_date() {
+        let db = temp_db();
+        let (a, b) = (add(&db, "A", Status::Playing), add(&db, "B", Status::Playing));
+        db.set_finish_year(&[a], 2019).unwrap();
+        for id in [a, b] {
+            db.place_in_score(id, Some(8), None).unwrap();
+        }
+        assert_eq!((db.get(a).unwrap().unwrap().year(), db.get(a).unwrap().unwrap().has_end_date()), (Some(2019), false));
+        assert!(db.get(b).unwrap().unwrap().has_end_date());
     }
 
     #[test]

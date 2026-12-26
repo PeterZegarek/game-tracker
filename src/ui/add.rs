@@ -411,6 +411,7 @@ pub(super) fn stand_in(new: &NewGame) -> Game {
         hours_from: Default::default(),
         steam_appid: None,
         steam_minutes: None,
+        finish_year: None,
         created_at: String::new(),
         updated_at: String::new(),
         cover_color: None,

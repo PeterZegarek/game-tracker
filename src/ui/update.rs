@@ -15,6 +15,8 @@ impl AppState {
                 // Once the window is up, or it could be over before it's seen.
                 tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                 match went {
+                    // What's new says it.
+                    Ok(_) if *self.modal.peek() == Some(Modal::News(true)) => {}
                     Ok(text) => self.notify(text),
                     Err(text) => self.error(text),
                 }

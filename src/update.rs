@@ -48,6 +48,13 @@ fn newer(version: &str, than: &str) -> bool {
     matches!((parts(version), parts(than)), (Some(a), Some(b)) if a > b)
 }
 
+/// Whether going from `old` to `new` was more than a small fix, such as 0.8.5
+/// to 0.9.0. Before 0.9.0 nothing noted the old version, so it's empty.
+pub fn is_big_step(old: &str, new: &str) -> bool {
+    let main = |v: &str| parts(v).map_or([0, 0], |p| [p[0], p[1]]);
+    main(new) > main(old)
+}
+
 /// Reads update.json, but only if `key` signed exactly these bytes.
 fn read_signed(manifest: &[u8], signature: &str, key: &str) -> Result<Release, String> {
     let key = PublicKey::from_openssh(key.trim()).map_err(|e| format!("bad public key: {e}"))?;
@@ -185,6 +192,16 @@ mod tests {
     const MANIFEST: &str = include_str!("../assets/tests/update/update.json");
     const SIGNATURE: &str = include_str!("../assets/tests/update/update.json.sig");
     const OTHER_USE: &str = include_str!("../assets/tests/update/other-use.sig");
+
+    #[test]
+    fn whats_new_is_for_big_steps_only() {
+        for (old, new) in [("0.8.5", "0.9.0"), ("0.8.5", "0.9.2"), ("", "0.9.0"), ("0.9.3", "0.10.0"), ("0.10.1", "1.0.0")] {
+            assert!(is_big_step(old, new), "{old} to {new}");
+        }
+        for (old, new) in [("0.9.0", "0.9.1"), ("0.9.0", "0.9.0"), ("0.10.0", "0.9.5"), ("1.0.0", "0.9.0")] {
+            assert!(!is_big_step(old, new), "{old} to {new}");
+        }
+    }
 
     #[test]
     fn the_built_in_key_can_be_read() {

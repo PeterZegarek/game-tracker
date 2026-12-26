@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 
 use super::cabinet::{PAUSED_TEXT, SpineHours, color_of, hours_text};
 use super::steam::{HoursSource, SteamSays, shows_steam};
+use super::years::{YearLock, YearPills};
 use super::{AppState, Modal, Rank, Rating, format_rating};
 use crate::config::RatingDisplay;
 use crate::cover_color;
@@ -197,6 +198,9 @@ pub fn GameDetail(id: i64) -> Element {
     }
     if let Some(d) = game.start_date.as_deref().filter(|d| !d.is_empty()) {
         facts.push(("Started", long_date(d)));
+    }
+    if let Some(year) = game.finish_year.filter(|_| !game.has_end_date()) {
+        facts.push(("Year", year.to_string()));
     }
     if let Some(h) = game.hours.filter(|h| *h > 0.0) {
         let mut t = hours_text(h).replace(" h", " hours");
@@ -394,7 +398,11 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
 
     let save = move |_| {
         if state.check(state.db().update(&draft())).is_some() {
-            state.notify("Saved");
+            let saved = draft();
+            state.notify(match saved.year().filter(|_| saved.on_rankings()) {
+                Some(year) => format!("Saved. It's in your {year}."),
+                None => "Saved".to_string(),
+            });
             state.refresh();
             on_done.call(());
         }
@@ -471,6 +479,25 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                                     d.owned_on.push(v);
                                 }
                             })}
+                        }
+                    }
+                    if g.on_rankings() {
+                        div { class: "f", "Year"
+                            if g.has_end_date() {
+                                YearLock { game: g.clone() }
+                            } else {
+                                YearPills {
+                                    value: g.finish_year,
+                                    // Pressing the picked one again clears it.
+                                    on_pick: move |year| {
+                                        let mut d = draft.write();
+                                        d.finish_year = if d.finish_year == year { None } else { year };
+                                    },
+                                }
+                                if g.finish_year.is_none() {
+                                    span { class: "soft year-note", "Optional. Just a year is enough, no dates needed." }
+                                }
+                            }
                         }
                     }
                     div { class: "trio",
