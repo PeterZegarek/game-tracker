@@ -23,6 +23,8 @@ enum Step {
     Welcome,
     Ratings,
     Platforms,
+    /// Whether they use it at all.
+    BackloggdAsk,
     /// Copying the pages.
     Backloggd,
     BackloggdCheck,
@@ -35,7 +37,7 @@ enum Step {
 
 impl Step {
     fn is_backloggd(self) -> bool {
-        matches!(self, Step::Backloggd | Step::BackloggdCheck)
+        matches!(self, Step::BackloggdAsk | Step::Backloggd | Step::BackloggdCheck)
     }
 
     fn is_steam(self) -> bool {
@@ -68,6 +70,12 @@ impl Guide {
     /// The Steam step, past linking once that's done.
     fn go_steam(self, import: Import) {
         self.go(if import.is_open() { Step::SteamGames } else { Step::Steam });
+    }
+
+    /// The Backloggd step, past the question once games were copied.
+    fn go_backloggd(self, ratings: super::backloggd::Import) {
+        let copied = ratings.count() + (self.backloggd)() > 0;
+        self.go(if copied { Step::Backloggd } else { Step::BackloggdAsk });
     }
 
     /// Adds what was checked, before going on to Steam.
@@ -152,6 +160,7 @@ pub fn FirstLaunch() -> Element {
                         Step::Welcome => rsx! { Welcome {} },
                         Step::Ratings => rsx! { Ratings {} },
                         Step::Platforms => rsx! { PickPlatforms {} },
+                        Step::BackloggdAsk => rsx! { AskBackloggd {} },
                         Step::Backloggd => rsx! { CopyRatings {} },
                         Step::BackloggdCheck => rsx! { div { key: "{step:?}", class: "g-step wide", CheckStep {} } },
                         Step::Steam => rsx! { LinkSteam {} },
@@ -341,6 +350,23 @@ fn PickPlatforms() -> Element {
 }
 
 #[component]
+fn AskBackloggd() -> Element {
+    let state = use_context::<AppState>();
+    let guide = use_context::<Guide>();
+    let import = use_context::<Import>();
+    rsx! {
+        div { class: "g-step",
+            Heading { text: "Do you use Backloggd?" }
+            p { class: "soft g-lead", "It’s a website for rating games. If you’ve never used it, skip this step." }
+            div { class: "g-ask",
+                button { class: "btn pri lg", onclick: move |_| guide.after_ratings(state, import), "No, skip this step" }
+                button { class: "btn lg", onclick: move |_| guide.go(Step::Backloggd), "Yes, bring my ratings" }
+            }
+        }
+    }
+}
+
+#[component]
 fn CopyRatings() -> Element {
     rsx! { div { class: "g-step", CopyStep {} } }
 }
@@ -351,28 +377,19 @@ fn LinkSteam() -> Element {
         div { class: "g-step",
             Heading { text: "Do you play on Steam?" }
             p { class: "soft g-lead", "Link your account to pick games for your shelves and fill in their hours. The key stays on this computer, and your profile can stay private." }
-            div { class: "g-two",
-                SteamKeys {}
+            div { class: "g-two how",
                 div {
-                    h2 { class: "g-helptitle", "How to get a key" }
-                    ol { class: "g-help",
-                        li { "Turn on Steam Guard in the Steam app on your phone, if it isn’t on yet. Steam won’t give out a key without it." }
-                        li { "Open Steam’s key page, type localhost as the domain, and copy the key."
-                            br {}
-                            button { class: "btn", style: "margin-top: 10px", onclick: move |_| super::open_in_browser(STEAM_KEY),
-                                "Open Steam’s key page"
-                                {icon_out()}
-                            }
-                        }
-                        li { "Open your Steam profile and copy its link." }
-                    }
+                    h2 { class: "g-helptitle", "First, get your key and link" }
+                    super::steam::KeySteps {}
+                }
+                div {
+                    h2 { class: "g-helptitle", "Then paste them here" }
+                    SteamKeys {}
                 }
             }
         }
     }
 }
-
-const STEAM_KEY: &str = "https://steamcommunity.com/dev/apikey";
 
 /// What went wrong, moved into view: in a small window it would be under the
 /// bar along the bottom.
@@ -577,6 +594,7 @@ fn Foot() -> Element {
     let to_add = ratings.picks.read().len();
     // The pages for one place share a box.
     let here = move |to: Step| to == step || (to == Step::Steam && step.is_steam()) || (to == Step::Backloggd && step.is_backloggd());
+    let optional = |s: Step| matches!(s, Step::Backloggd | Step::Steam);
     let left = |s: Step| s != step && guide.seen.read().contains(&s);
 
     let mut boxes = vec![
@@ -612,7 +630,9 @@ fn Foot() -> Element {
     let go_next = move |_| match step {
         Step::Welcome => guide.go(Step::Ratings),
         Step::Ratings => guide.go(Step::Platforms),
-        Step::Platforms => guide.go(Step::Backloggd),
+        Step::Platforms => guide.go_backloggd(ratings),
+        // It has its own two buttons, and no Next.
+        Step::BackloggdAsk => {}
         Step::Steam => guide.go(Step::Done),
         Step::Backloggd if copied > 0 => guide.go(Step::BackloggdCheck),
         Step::BackloggdCheck if to_add > 0 => guide.add_ratings(state, ratings, import),
@@ -631,14 +651,15 @@ fn Foot() -> Element {
         Step::Welcome | Step::Ratings => guide.go(Step::Welcome),
         Step::Platforms => guide.go(Step::Ratings),
         Step::Done if pc => guide.go_steam(import),
-        Step::Backloggd => guide.go(Step::Platforms),
+        Step::BackloggdAsk => guide.go(Step::Platforms),
+        Step::Backloggd => guide.go(Step::BackloggdAsk),
         Step::BackloggdCheck => guide.go(Step::Backloggd),
-        Step::Steam | Step::SteamGames | Step::Done => guide.go(Step::Backloggd),
+        Step::Steam | Step::SteamGames | Step::Done => guide.go_backloggd(ratings),
         Step::SteamHours => guide.go(Step::SteamGames),
     };
     let hint = match step {
         Step::Done => "",
-        Step::Backloggd => "You can also do this later in Settings.",
+        Step::BackloggdAsk | Step::Backloggd => "You can also do this later in Settings.",
         Step::BackloggdCheck | Step::SteamHours => "Nothing is added until you press the last button.",
         _ => "You can change this later in Settings.",
     };
@@ -655,12 +676,13 @@ fn Foot() -> Element {
                             (false, true) => "g-box now-on",
                             (false, false) => "g-box todo",
                         },
-                        "aria-label": if done { "{name}, {note}" } else { "{name}" },
+                        "aria-label": if done { "{name}, {note}" } else if optional(to) { "{name}, optional" } else { "{name}" },
                         "aria-current": if here(to) { Some("step") } else { None },
                         disabled: saving,
                         onclick: move |_| match to {
                             _ if here(to) => {}
                             Step::Steam => guide.go_steam(import),
+                            Step::Backloggd => guide.go_backloggd(ratings),
                             _ => guide.go(to),
                         },
                         span { class: "g-face", "aria-hidden": "true",
@@ -670,6 +692,8 @@ fn Foot() -> Element {
                         span { "{name}"
                             if done {
                                 small { "{note}" }
+                            } else if optional(to) {
+                                small { "Optional" }
                             }
                         }
                     }
@@ -682,7 +706,9 @@ fn Foot() -> Element {
                     span { class: "soft", "{hint}" }
                 }
                 button { class: "btn plain lg", disabled: saving, onclick: go_back, "Back" }
-                button { class: if later { "btn lg" } else { "btn pri lg" }, disabled: saving || (reading && step == Step::Backloggd), onclick: go_next, "{next}" }
+                if step != Step::BackloggdAsk {
+                    button { class: if later { "btn lg" } else { "btn pri lg" }, disabled: saving || (reading && step == Step::Backloggd), onclick: go_next, "{next}" }
+                }
             }
         }
     }

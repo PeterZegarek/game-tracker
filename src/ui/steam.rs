@@ -82,6 +82,24 @@ pub fn time_now() -> String {
     chrono::Local::now().format("%-I:%M %p").to_string()
 }
 
+/// How to get the key and the link, for the guide and Settings.
+#[component]
+pub fn KeySteps() -> Element {
+    rsx! {
+        ol { class: "g-help",
+            li { "Turn on Steam Guard in the Steam app on your phone, if it isn’t on yet. Steam won’t give out a key without it." }
+            li { "Open Steam’s key page, type localhost as the domain, and copy the key."
+                br {}
+                button { class: "btn", onclick: move |_| super::open_in_browser("https://steamcommunity.com/dev/apikey"),
+                    "Open Steam’s key page"
+                    {super::icon_out()}
+                }
+            }
+            li { "Open your Steam profile and copy its link." }
+        }
+    }
+}
+
 /// The Steam row in Settings.
 #[component]
 pub fn SteamRow() -> Element {
@@ -91,7 +109,6 @@ pub fn SteamRow() -> Element {
     let mut key = use_signal(String::new);
     let mut profile = use_signal(String::new);
     let mut open = use_signal(|| false);
-    let mut show_help = use_signal(|| false);
     let mut linking = use_signal(|| false);
     let mut problem = use_signal(|| None::<String>);
 
@@ -153,22 +170,23 @@ pub fn SteamRow() -> Element {
             },
             rsx! { Opener { text: "Link Steam", open } },
             open().then(|| rsx! {
-                div { class: "keys",
-                    KeyField { name: "Steam Web API key", value: key, secret: true }
-                    KeyField { name: "Your Steam profile link", value: profile, hint: "steamcommunity.com/id/you" }
-                }
-                div { class: "row",
-                    button { class: "btn", disabled: linking(), onclick: link, if linking() { "Looking…" } else { "Save and link" } }
-                    button { class: "btn plain", "aria-expanded": if show_help() { "true" } else { "false" }, onclick: move |_| show_help.toggle(), "How to get a key" }
-                }
-                if show_help() {
-                    ol { class: "soft",
-                        li { "Turn on Steam Guard in the Steam app on your phone, if it isn't on yet. Steam won't give out a key without it." }
-                        li { "Sign in at steamcommunity.com/dev/apikey, type localhost as the domain, and copy the key." }
-                        li { "Open your Steam profile, copy its link, and paste both here." }
+                div { class: "fold-two",
+                    div {
+                        h3 { "First, get your key and link" }
+                        KeySteps {}
+                    }
+                    div {
+                        h3 { "Then paste them here" }
+                        div { class: "keys",
+                            KeyField { name: "Steam Web API key", value: key, secret: true }
+                            KeyField { name: "Your Steam profile link", value: profile, hint: "steamcommunity.com/id/you" }
+                        }
+                        div { class: "row",
+                            button { class: "btn", disabled: linking(), onclick: link, if linking() { "Looking…" } else { "Save and link" } }
+                        }
+                        p { class: "soft", "The key stays on this computer, and your profile can stay private." }
                     }
                 }
-                p { class: "soft", "The key stays on this computer, and your profile can stay private." }
             }),
         );
     }
