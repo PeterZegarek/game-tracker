@@ -233,7 +233,8 @@ pub fn GameDetail(id: i64) -> Element {
     }
 
     let from_steam = game.hours_from == HoursFrom::Steam && shows_steam(state, &game);
-    let can_start = matches!(game.status, Status::Backlog | Status::Paused | Status::Wishlist);
+    let can_start = matches!(game.status, Status::Backlog | Status::Paused);
+    let can_get = game.status == Status::Wishlist;
     let can_finish = game.status == Status::Playing;
     let moves = game.rating.is_some() && same.len() > 1;
     let at = within.unwrap_or(0);
@@ -244,8 +245,14 @@ pub fn GameDetail(id: i64) -> Element {
         state.notify(format!("Now playing {title}"));
         close_game(state, id);
     };
+    let got_title = game.title.clone();
+    let get = move |_| {
+        state.write(state.db().place_in_status(id, Status::Backlog, None));
+        state.notify(format!("Moved {got_title} to Backlog"));
+        close_game(state, id);
+    };
     let nudge = move |delta: i64| state.write(state.db().nudge_rank(id, delta));
-    let back_class = if can_start || can_finish { "btn lg" } else { "btn lg pri" };
+    let back_class = if can_start || can_get || can_finish { "btn lg" } else { "btn lg pri" };
 
     rsx! {
         div {
@@ -309,6 +316,9 @@ pub fn GameDetail(id: i64) -> Element {
                         if can_start {
                             button { class: "btn lg pri", onmounted: |e| async move { let _ = e.set_focus(true).await; }, onclick: start, "Start playing" }
                         }
+                        if can_get {
+                            button { class: "btn lg pri", onmounted: |e| async move { let _ = e.set_focus(true).await; }, onclick: get, "Move to backlog" }
+                        }
                         if can_finish {
                             button {
                                 class: "btn lg pri",
@@ -332,7 +342,7 @@ pub fn GameDetail(id: i64) -> Element {
                         button {
                             class: back_class,
                             onmounted: move |e| async move {
-                                if !can_start && !can_finish {
+                                if !can_start && !can_get && !can_finish {
                                     let _ = e.set_focus(true).await;
                                 }
                             },
