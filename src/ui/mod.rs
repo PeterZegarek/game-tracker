@@ -137,6 +137,8 @@ pub struct AppState {
     pub steam: Signal<steam::SteamStatus>,
     /// Asks Settings to open on the fields for the user's own IGDB keys.
     pub own_keys: Signal<bool>,
+    /// Settings should open where Steam is linked.
+    pub link_steam: Signal<bool>,
     /// What was found on a Steam account, while its import is open.
     pub linking: Signal<Option<crate::steam::Link>>,
     /// A newer version of the app, once one is found.
@@ -268,6 +270,14 @@ impl AppState {
         document::eval("scrollTo(0, 0)");
     }
 
+    /// Opens Settings where Steam is linked.
+    pub fn open_link_steam(mut self) {
+        self.link_steam.set(true);
+        self.modal.set(None);
+        self.selected.set(None);
+        self.view.set(View::Settings);
+    }
+
     /// Empty without keys of the user's own. Lookups work either way.
     pub fn credentials(&self) -> crate::igdb::Credentials {
         let config = self.config.read();
@@ -344,6 +354,7 @@ pub fn App() -> Element {
         toast: Signal::new(None),
         steam: Signal::new(Default::default()),
         own_keys: Signal::new(false),
+        link_steam: Signal::new(false),
         linking: Signal::new(None),
         update: Signal::new(None),
         year: Signal::new(years::Year::All),

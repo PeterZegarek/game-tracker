@@ -78,6 +78,21 @@ impl AppState {
     }
 }
 
+/// Looks up the games on the account and opens the import. Links it first if
+/// it isn't yet, with this key and profile.
+pub async fn open_import(mut state: AppState, key: String, profile: String) -> Result<(), String> {
+    let (creds, db) = (state.credentials(), state.db());
+    let config = state.config.peek().clone();
+    let found = if config.has_steam() {
+        steam::look_again(config.steam_key, config.steam_id, config.steam_name, creds, db).await?
+    } else {
+        steam::link(key, profile, creds, db).await?
+    };
+    state.linking.set(Some(found));
+    state.modal.set(Some(Modal::SteamImport));
+    Ok(())
+}
+
 pub fn time_now() -> String {
     chrono::Local::now().format("%-I:%M %p").to_string()
 }
@@ -102,13 +117,12 @@ pub fn KeySteps() -> Element {
 
 /// The Steam row in Settings.
 #[component]
-pub fn SteamRow() -> Element {
+pub fn SteamRow(open: Signal<bool>) -> Element {
     let mut state = use_context::<AppState>();
     let _ = (state.revision)();
     let config = state.config.read().clone();
     let mut key = use_signal(String::new);
     let mut profile = use_signal(String::new);
-    let mut open = use_signal(|| false);
     let mut linking = use_signal(|| false);
     let mut problem = use_signal(|| None::<String>);
 
@@ -119,19 +133,8 @@ pub fn SteamRow() -> Element {
         linking.set(true);
         problem.set(None);
         spawn(async move {
-            let (creds, db) = (state.credentials(), state.db());
-            let config = state.config.peek().clone();
-            let found = if config.has_steam() {
-                steam::look_again(config.steam_key, config.steam_id, config.steam_name, creds, db).await
-            } else {
-                steam::link(key(), profile(), creds, db).await
-            };
-            match found {
-                Ok(found) => {
-                    open.set(false);
-                    state.linking.set(Some(found));
-                    state.modal.set(Some(Modal::SteamImport));
-                }
+            match open_import(state, key(), profile()).await {
+                Ok(()) => open.set(false),
                 Err(e) => problem.set(Some(e)),
             }
             linking.set(false);

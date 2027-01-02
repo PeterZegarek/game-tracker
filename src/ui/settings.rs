@@ -28,12 +28,23 @@ pub fn SettingsView() -> Element {
     let needs = state.steam.read().problem.is_some().then_some("Steam has a problem");
     let mut tab = use_signal(|| if needs.is_some() { Tab::Games } else { Tab::Look });
     let mut own_keys = use_signal(|| false);
+    let mut steam = use_signal(|| false);
     use_effect(move || {
         let mut asked = state.own_keys;
         if asked() {
             asked.set(false);
             tab.set(Tab::Games);
             own_keys.set(true);
+        }
+        let mut asked = state.link_steam;
+        if asked() {
+            asked.set(false);
+            tab.set(Tab::Games);
+            steam.set(true);
+            // Once it has unfolded.
+            document::eval(
+                "requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('#panel-games .g-help')?.closest('.opt').scrollIntoView({ block: 'center', behavior: 'instant' })))",
+            );
         }
     });
     let onkeydown = move |e: KeyboardEvent| {
@@ -76,7 +87,7 @@ pub fn SettingsView() -> Element {
                     div { key: "{id}", class: "panel", id: "panel-{id}", role: "tabpanel", "aria-labelledby": "tab-{id}", hidden: tab() != this,
                         match this {
                             Tab::Look => rsx! { Look {} },
-                            Tab::Games => rsx! { Games { own_keys } },
+                            Tab::Games => rsx! { Games { own_keys, steam } },
                             Tab::Data => rsx! { Data {} },
                             Tab::Help => rsx! { Help {} },
                         }
@@ -235,7 +246,7 @@ fn Look() -> Element {
 }
 
 #[component]
-fn Games(own_keys: Signal<bool>) -> Element {
+fn Games(own_keys: Signal<bool>, steam: Signal<bool>) -> Element {
     let mut state = use_context::<AppState>();
     let _ = (state.revision)();
     let all = state.check(state.db().all()).unwrap_or_default();
@@ -272,7 +283,7 @@ fn Games(own_keys: Signal<bool>) -> Element {
                 None,
             )}
             GameSearch { open: own_keys }
-            super::steam::SteamRow {}
+            super::steam::SteamRow { open: steam }
             {row(
                 rsx! { "Backloggd" },
                 rsx! {

@@ -188,6 +188,17 @@ fn use_drop(shelf: ShelfKey, mut on_drop: impl FnMut((i64, Option<i64>)) + 'stat
     });
 }
 
+/// The round check in a box's corner.
+pub fn tick() -> Element {
+    rsx! {
+        span { class: "tick",
+            svg { width: "18", height: "18", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "3.4", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                path { d: "M4.5 12.5l5 5L19.5 7" }
+            }
+        }
+    }
+}
+
 /// One game's box. Faces out, or turns spine out when `spot.front` is false.
 #[component]
 pub fn GameBox(
@@ -330,11 +341,7 @@ pub fn GameBox(
             },
             {body}
             if checked.is_some() {
-                span { class: "tick",
-                    svg { width: "18", height: "18", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "3.4", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
-                        path { d: "M4.5 12.5l5 5L19.5 7" }
-                    }
-                }
+                {tick()}
             }
         }
     }

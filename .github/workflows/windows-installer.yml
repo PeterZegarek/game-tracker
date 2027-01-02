@@ -125,11 +125,12 @@ jobs:
             installer-out/update.json
             installer-out/update.json.sig
           body: |
-            **New in 1.0:**
-            - Game search works from the start. No more Twitch keys, unless you'd rather use your own.
-            - Years: see your rankings one year at a time. A finish date sets the year, or just pick one.
-            - Which is better?: put a crowded shelf in order by picking between two games at a time.
-            - What's new: a page that shows once after a big update, and any time from Settings.
+            **New in 1.1:**
+            - "Put it back" stays at the bottom center of every game's page, and so do Save and Cancel while you edit.
+            - The Steam import asks which games you've finished. The rest go in your backlog, or on another shelf you choose.
+            - Wishlist games have a "Move to backlog" button for when you get one.
+            - You can click again as soon as a box is back on its shelf.
+            - First setup asks if you use Backloggd before showing any steps, and Steam's directions are easier to follow.
 
             **Installing:** run the setup file and pick a folder. Windows will warn that it doesn't recognize the app, because the installer isn't signed. Choose **More info**, then **Run anyway**. From 0.7.0 on, the app offers newer versions itself with an **Update** button.
 

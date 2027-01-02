@@ -13,7 +13,7 @@ use crate::duel::{self, Pick, Question};
 use crate::shelf::{self, Item, SIDE_GAP, Spot};
 
 /// How the games of a score are called: "8s", "4 star games", "Prized games".
-pub fn games_of(score: i64, display: RatingDisplay) -> String {
+fn games_of(score: i64, display: RatingDisplay) -> String {
     match display {
         RatingDisplay::OutOfTen => format!("{score}s"),
         RatingDisplay::Stars => format!("{} star games", score as f64 / 2.0),
