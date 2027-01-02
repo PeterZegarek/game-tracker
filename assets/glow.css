@@ -415,8 +415,20 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .f { display: flex; flex-direction: column; gap: 8px; font-size: 15px; font-weight: 700; min-width: 0; }
 .trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
 
+/* ---- The way out of a game's page, in the same spot for every game ---- */
+.way { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 10px; padding: 30px 20px 28px; pointer-events: none; background: linear-gradient(transparent, #0f0e11e6 55%); transition: opacity .12s; }
+.way .btn { pointer-events: auto; min-height: 56px; border-radius: 28px; padding: 0 34px; box-shadow: 0 10px 28px #000a; }
+.way .btn:not(.pri) { background: #2b2931; box-shadow: inset 0 0 0 1.5px #ffffff3d, 0 10px 28px #000a; }
+.way .btn:not(.pri):hover { background: #3a3742; }
+.flying .way { opacity: 0; }
+/* Room at the end, so nothing stays hidden under it. */
+.ov:has(> .way) { scroll-padding-bottom: 116px; }
+.ov:has(> .way) .sheet { padding-bottom: 116px; }
+
 /* ---- Toast ---- */
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); max-width: min(720px, 86vw); display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 20px; border-radius: 22px; background: #fff; color: #0f0e11; font-weight: 700; cursor: pointer; box-shadow: 0 10px 30px #000a; z-index: 90; }
+/* Above the button on a game's page. */
+.ov:has(> .way) ~ .toast { bottom: 104px; }
 .toast.error { background: #2a1216; color: #ffd6cf; box-shadow: inset 0 0 0 1.5px #ff8f80, 0 10px 30px #000a; border-radius: 16px; padding: 10px 16px 10px 20px; }
 .toast-do { flex: none; min-height: 40px; padding: 0 17px; border-radius: 20px; background: #ffd6cf; color: #2a1216; font-weight: 700; }
 .toast-do:hover { background: #fff; }

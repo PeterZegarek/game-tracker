@@ -339,16 +339,6 @@ pub fn GameDetail(id: i64) -> Element {
                                 "Pause"
                             }
                         }
-                        button {
-                            class: back_class,
-                            onmounted: move |e| async move {
-                                if !can_start && !can_get && !can_finish {
-                                    let _ = e.set_focus(true).await;
-                                }
-                            },
-                            onclick: move |_| put_back(state, id),
-                            "Put it back"
-                        }
                         button { class: "btn lg", onclick: move |_| editing.set(true), "Edit" }
                         if moves {
                             button { class: if at == 0 { "btn lg off" } else { "btn lg" }, disabled: at == 0, onclick: move |_| nudge(-1), "Move up" }
@@ -360,6 +350,18 @@ pub fn GameDetail(id: i64) -> Element {
                             }
                         }
                     }
+                }
+            }
+            div { class: "way",
+                button {
+                    class: back_class,
+                    onmounted: move |e| async move {
+                        if !can_start && !can_get && !can_finish {
+                            let _ = e.set_focus(true).await;
+                        }
+                    },
+                    onclick: move |_| put_back(state, id),
+                    "Put it back"
                 }
             }
         }
@@ -586,14 +588,13 @@ fn GameEdit(game: Game, on_done: EventHandler<()>) -> Element {
                         }
                     }
                     div { class: "row", style: "margin-top: 6px",
-                        button { class: "btn pri lg", onclick: save, "Save" }
-                        button { class: "btn lg", onclick: move |_| on_done.call(()), "Cancel" }
-                        span { class: "fill" }
-                        button { class: "btn bad", onclick: delete,
-                            "Delete"
-                        }
+                        button { class: "btn bad", onclick: delete, "Delete" }
                     }
                 }
+            }
+            div { class: "way",
+                button { class: "btn pri lg", onclick: save, "Save" }
+                button { class: "btn lg", onclick: move |_| on_done.call(()), "Cancel" }
             }
         }
     }
