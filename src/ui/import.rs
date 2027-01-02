@@ -1,6 +1,7 @@
-//! Bringing in games from Steam, in two steps: pick the games, then the hours
-//! to fill in. Nothing is saved before the last button. Both steps are used in
-//! two frames: `SteamImport`, a page of its own, and the first launch guide.
+//! Bringing in games from Steam, in three steps: pick the games, say which ones
+//! are finished, then the hours to fill in. Nothing is saved before the last
+//! button, and nothing counts as finished unless it was marked. The steps are
+//! used in two frames: `SteamImport`, a page of its own, and the first launch guide.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -19,9 +20,14 @@ use crate::steam::{self, Found, Link};
 /// Where a picked game can go.
 pub const PLACES: [Status; 5] = [Status::Backlog, Status::Playing, Status::Finished, Status::Paused, Status::Dropped];
 
+/// The same in the order they're told afterwards.
+const TOLD: [Status; 5] = [Status::Finished, Status::Playing, Status::Backlog, Status::Paused, Status::Dropped];
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Step {
     Games,
+    /// Only when a picked game has hours on Steam.
+    Finished,
     Hours,
 }
 
@@ -90,6 +96,8 @@ pub struct Import {
     library: Signal<Rc<Library>>,
     step: Signal<Step>,
     pub picks: Signal<HashMap<usize, Status>>,
+    /// Where played games go until they're marked finished.
+    rest: Signal<Status>,
     show: Signal<Show>,
     find: Signal<String>,
     show_here: Signal<bool>,
@@ -104,15 +112,34 @@ pub struct Import {
 pub struct Outcome {
     pub added: usize,
     pub filled: usize,
-    /// Some went to Finished.
-    pub finished: bool,
+    /// How many went to each place, in the order of `TOLD`.
+    places: [usize; 5],
 }
 
 impl Outcome {
+    fn finished(&self) -> bool {
+        self.places[0] > 0
+    }
+
+    pub fn and(self, more: Outcome) -> Outcome {
+        Outcome {
+            added: self.added + more.added,
+            filled: self.filled + more.filled,
+            places: std::array::from_fn(|i| self.places[i] + more.places[i]),
+        }
+    }
+
+    /// "7 games added: 2 in Finished, 5 in Backlog"
+    pub fn added_text(&self) -> String {
+        let places: Vec<String> =
+            TOLD.iter().zip(self.places).filter(|(_, n)| *n > 0).map(|(st, n)| format!("{n} in {}", st.label())).collect();
+        format!("{} added: {}", count_text(self.added), places.join(", "))
+    }
+
     /// Goes to where the games went.
     pub fn show(self, mut state: AppState) {
-        state.view.set(if self.added > 0 && !self.finished { View::Lists } else { View::Rankings });
-        if self.finished {
+        state.view.set(if self.added > 0 && !self.finished() { View::Lists } else { View::Rankings });
+        if self.finished() {
             // They're on Not rated, the last shelf.
             document::eval("setTimeout(() => window.scrollTo(0, document.documentElement.scrollHeight), 100)");
         }
@@ -139,6 +166,7 @@ impl Import {
             library: Signal::new(Rc::new(library)),
             step: Signal::new(Step::Games),
             picks: Signal::new(HashMap::new()),
+            rest: Signal::new(Status::Backlog),
             show: Signal::new(Show::All),
             find: Signal::new(String::new()),
             show_here: Signal::new(false),
@@ -169,6 +197,7 @@ impl Import {
         let mut link = (*self.link()).clone();
         link.recheck(&all);
         self.picks.set(HashMap::new());
+        self.rest.set(Status::Backlog);
         self.off_new.set(HashSet::new());
         self.library.set(Rc::new(Library::new(all, &link)));
         self.link.set(Rc::new(link));
@@ -177,7 +206,38 @@ impl Import {
     /// Whether there are hours to fill in.
     pub fn has_hours(&self) -> bool {
         let link = self.link();
-        !self.library.read().blanks.is_empty() || self.picks.read().keys().any(|i| steam::hours(link.new[*i].minutes).is_some())
+        !self.library.read().blanks.is_empty() || self.picks.read().keys().any(|i| is_played(&link, *i))
+    }
+
+    /// The picked games with hours on Steam, which may be finished.
+    fn played(&self) -> Vec<(usize, Status)> {
+        let link = self.link();
+        self.picked().into_iter().filter(|(i, _)| is_played(&link, *i)).collect()
+    }
+
+    /// Whether to ask which ones are finished.
+    pub fn has_played(&self) -> bool {
+        !self.played().is_empty()
+    }
+
+    /// Where a game goes until something else is picked.
+    fn first_place(&self, index: usize) -> Status {
+        if is_played(&self.link.peek(), index) { *self.rest.peek() } else { Status::Backlog }
+    }
+
+    fn toggle_finished(mut self, index: usize) {
+        let first = self.first_place(index);
+        if let Some(place) = self.picks.write().get_mut(&index) {
+            *place = if *place == Status::Finished { first } else { Status::Finished };
+        }
+    }
+
+    /// Sends the ones that aren't finished to one place.
+    fn put_rest(mut self, place: Status) {
+        self.rest.set(place);
+        let link = self.link.peek().clone();
+        let mut picks = self.picks.write();
+        picks.iter_mut().filter(|(i, st)| **st != Status::Finished && is_played(&link, **i)).for_each(|(_, st)| *st = place);
     }
 
     fn link(&self) -> Rc<Link> {
@@ -200,9 +260,10 @@ impl Import {
     }
 
     fn toggle(mut self, index: usize) {
+        let first = self.first_place(index);
         let mut picks = self.picks.write();
         if picks.remove(&index).is_none() {
-            picks.insert(index, steam::first_place(self.link.peek().new[index].minutes));
+            picks.insert(index, first);
         }
     }
 
@@ -216,7 +277,7 @@ impl Import {
     /// How many games get hours.
     pub fn filling(&self) -> usize {
         let link = self.link();
-        let new = self.picked().into_iter().filter(|(i, _)| steam::hours(link.new[*i].minutes).is_some() && !self.off_new.read().contains(i));
+        let new = self.picked().into_iter().filter(|(i, _)| is_played(&link, *i) && !self.off_new.read().contains(i));
         new.count() + self.library().blanks.iter().filter(|(g, _)| !self.off_here.read().contains(&g.id)).count()
     }
 
@@ -266,7 +327,8 @@ impl Import {
         self.keep_link(state, false);
         state.refresh();
         state.fill_colors();
-        Some(Outcome { added: picked.len(), filled, finished: picked.iter().any(|(_, st)| *st == Status::Finished) })
+        let places = TOLD.map(|place| picked.iter().filter(|(_, st)| *st == place).count());
+        Some(Outcome { added: picked.len(), filled, places })
     }
 
     /// Leaves without adding anything. An account that was just linked stays
@@ -287,6 +349,10 @@ impl Import {
         });
         state.steam.set(SteamStatus { games: link.games.clone(), checked_at: Some(time_now()), ..Default::default() });
     }
+}
+
+fn is_played(link: &Link, index: usize) -> bool {
+    steam::hours(link.new[index].minutes).is_some()
 }
 
 /// The import as a page of its own.
@@ -325,8 +391,7 @@ fn ImportPage(link: Link) -> Element {
                 (0, 0) if import.link.peek().first => "Steam is linked".to_string(),
                 (0, 0) => "Nothing changed".to_string(),
                 (0, n) => format!("Filled in hours for {}", count_text(n)),
-                (n, 0) => format!("Added {}", count_text(n)),
-                (n, m) => format!("Added {} and filled in hours for {m}", count_text(n)),
+                _ => done.added_text(),
             };
             state.notify(text);
             if done.added > 0 || done.filled > 0 {
@@ -342,7 +407,11 @@ fn ImportPage(link: Link) -> Element {
             tabindex: "-1",
             role: "dialog",
             "aria-modal": "true",
-            "aria-label": if step == Step::Games { "Pick Steam games" } else { "Fill in hours" },
+            "aria-label": match step {
+                Step::Games => "Pick Steam games",
+                Step::Finished => "Mark finished games",
+                Step::Hours => "Fill in hours",
+            },
             onmounted: |e| async move { let _ = e.set_focus(true).await; },
             style: "background: radial-gradient(60% 70% at 32% 50%, #2b50c740, transparent), #0f0e11",
             onkeydown: move |e: KeyboardEvent| {
@@ -350,14 +419,15 @@ fn ImportPage(link: Link) -> Element {
                     leave();
                 }
             },
-            div { class: if step == Step::Games { "sheet add-sheet" } else { "sheet fill-sheet" },
+            div { class: if step == Step::Hours { "sheet fill-sheet" } else { "sheet add-sheet" },
                 div { class: "steps",
                     nav { class: "row", style: "gap: 4px", "aria-label": "Steps",
-                        for (to, name) in [(Step::Games, "1. Games"), (Step::Hours, "2. Hours")] {
+                        for (to, name) in [(Step::Games, "1. Games"), (Step::Finished, "2. Finished"), (Step::Hours, "3. Hours")] {
                             button {
                                 key: "{name}",
                                 class: "step",
                                 "aria-current": if step == to { Some("step") } else { None },
+                                disabled: to == Step::Finished && !import.has_played(),
                                 onclick: move |_| if step != to { import.go(to) },
                                 "{name}"
                             }
@@ -368,13 +438,19 @@ fn ImportPage(link: Link) -> Element {
                 }
                 match step {
                     Step::Games => rsx! { GamesStep {} },
+                    Step::Finished => rsx! { FinishedStep {} },
                     Step::Hours => rsx! { HoursStep {} },
                 }
             }
-            section { class: "pickbar", "aria-label": if step == Step::Games { "Checked games" } else { "Finish" },
+            section { class: "pickbar", "aria-label": match step {
+                Step::Games => "Checked games",
+                Step::Finished => "Finished games",
+                Step::Hours => "Finish",
+            },
                 div { class: "imp-bar",
                     match step {
                         Step::Games => rsx! { GamesBar {} },
+                        Step::Finished => rsx! { FinishedBar {} },
                         Step::Hours => rsx! { HoursBar { finish } },
                     }
                 }
@@ -404,7 +480,7 @@ pub fn GamesStep() -> Element {
 
     rsx! {
         {title(import.frame, "Which Steam games do you want here?")}
-        p { class: "soft g-lead", "Check the ones for your shelves and leave the rest. Nothing is added until the end." }
+        p { class: "soft g-lead", "Check the ones you want and leave the rest. Next you’ll say which ones you’ve finished." }
         div { class: "imp-tools",
             label { class: "add-field",
                 span { class: "add-icon", {super::icon_search()} }
@@ -493,13 +569,13 @@ fn CheckAll() -> Element {
             class: "btn plain",
             disabled: n == 0,
             onclick: move |_| {
-                let link = import.link();
+                let first: Vec<(usize, Status)> = shown.iter().map(|i| (*i, import.first_place(*i))).collect();
                 let mut picks = import.picks.write();
-                for i in &shown {
+                for (i, first) in first {
                     if all {
-                        picks.remove(i);
+                        picks.remove(&i);
                     } else {
-                        picks.entry(*i).or_insert_with(|| steam::first_place(link.new[*i].minutes));
+                        picks.entry(i).or_insert(first);
                     }
                 }
             },
@@ -508,10 +584,10 @@ fn CheckAll() -> Element {
     }
 }
 
-/// One game to pick. Only redrawn when its own check changes, so a library of
-/// hundreds stays quick.
+/// One game to pick, or to mark as finished. Only redrawn when its own check
+/// changes, so a library of hundreds stays quick.
 #[component]
-fn Tile(index: usize) -> Element {
+fn Tile(index: usize, #[props(default)] finishing: bool) -> Element {
     let state = use_context::<AppState>();
     let mut import = use_context::<Import>();
     let place = use_memo(move || import.picks.read().get(&index).copied());
@@ -550,14 +626,18 @@ fn Tile(index: usize) -> Element {
                     kind: SpineHours::Mine,
                     margin: 0.0,
                     drag: false,
-                    checked: place().is_some(),
-                    on_pick: move |_| import.toggle(index),
+                    checked: if finishing { place() == Some(Status::Finished) } else { place().is_some() },
+                    on_pick: move |_| if finishing { import.toggle_finished(index) } else { import.toggle(index) },
                     on_cover: find_color,
                 }
             }
             div { class: "add-name", "{title}" }
             div { class: "imp-under",
-                if let Some(place) = place() {
+                if !finishing {
+                    div { class: "soft add-note", "{note}" }
+                } else if place() == Some(Status::Finished) {
+                    div { class: "imp-note", "Finished" }
+                } else if let Some(place) = place() {
                     select {
                         "aria-label": "Where {title} goes",
                         onchange: move |e| {
@@ -569,8 +649,6 @@ fn Tile(index: usize) -> Element {
                             option { key: "{st}", value: "{st}", selected: st == place, "{st.label()}" }
                         }
                     }
-                } else {
-                    div { class: "soft add-note", "{note}" }
                 }
             }
         }
@@ -581,32 +659,22 @@ fn Tile(index: usize) -> Element {
 fn GamesBar() -> Element {
     let import = use_context::<Import>();
     let n = import.picks.read().len();
+    let played = import.has_played();
     rsx! {
         h2 { role: "status", "{checked_text(n)}" }
-        if n > 0 {
-            div { class: "f",
-                if n == 1 { "Put it in" } else { "Put all of them in" }
-                PutAll {}
-            }
-        } else {
-            span { class: "fill" }
+        span { class: "fill" }
+        button { class: "btn pri lg", onclick: move |_| import.go(if played { Step::Finished } else { Step::Hours }),
+            if played { "Next: which you finished" } else if n > 0 { "Next: hours" } else { "Skip to hours" }
         }
-        button { class: "btn pri lg", onclick: move |_| import.go(Step::Hours), if n > 0 { "Next: hours" } else { "Skip to hours" } }
     }
 }
 
 /// The same in the guide's own bar.
 #[component]
-pub fn GuidePut() -> Element {
+pub fn GuideChecked() -> Element {
     let n = use_context::<Import>().picks.read().len();
     rsx! {
-        div { class: "g-put",
-            b { role: "status", "{checked_text(n)}" }
-            if n > 0 {
-                span { class: "soft", if n == 1 { "Put it in" } else { "Put all in" } }
-                PutAll {}
-            }
-        }
+        div { class: "g-put", b { role: "status", "{checked_text(n)}" } }
     }
 }
 
@@ -614,23 +682,93 @@ fn checked_text(n: usize) -> String {
     if n > 0 { format!("{} checked", count_text(n)) } else { "No games checked".to_string() }
 }
 
-/// Sends every checked game to one place.
+// ---- 2. Finished ----
+
 #[component]
-fn PutAll() -> Element {
-    let mut import = use_context::<Import>();
-    // Where all of them go, if that's one place.
-    let same = {
-        let picks = import.picks.read();
-        picks.values().next().copied().filter(|st| picks.values().all(|x| x == st))
+pub fn FinishedStep() -> Element {
+    let import = use_context::<Import>();
+    let played = import.played();
+    let never = match import.picks.read().len() - played.len() {
+        0 => String::new(),
+        1 => " The one you’ve never played goes in Backlog.".to_string(),
+        n => format!(" The {n} you’ve never played go in Backlog."),
     };
     rsx! {
-        div { class: "row", role: "group", "aria-label": "Put all in",
-            for st in PLACES {
+        {title(import.frame, "Which of these have you finished?")}
+        p { class: "soft g-lead", "Click every game you’ve beaten.{never}" }
+        div { class: "mini-cab add-cab", style: "margin-top: 24px",
+            div { class: "add-results",
+                for (index, _) in played {
+                    Tile { key: "{index}", index, finishing: true }
+                }
+            }
+        }
+    }
+}
+
+/// "2 finished", and what the line about the others says, if there are any.
+fn finished_text(import: Import) -> (String, Option<&'static str>) {
+    let played = import.played();
+    let finished = played.iter().filter(|(_, st)| *st == Status::Finished).count();
+    let text = if finished > 0 { format!("{finished} finished") } else { "None finished".to_string() };
+    let rest = match played.len() - finished {
+        0 => None,
+        1 if played.len() == 1 => Some("Put it in"),
+        1 => Some("The other one goes in"),
+        _ if finished == 0 => Some("Put them in"),
+        _ => Some("The rest go in"),
+    };
+    (text, rest)
+}
+
+#[component]
+fn FinishedBar() -> Element {
+    let import = use_context::<Import>();
+    let (text, rest) = finished_text(import);
+    rsx! {
+        h2 { role: "status", "{text}" }
+        if let Some(rest) = rest {
+            div { class: "f", "{rest}"
+                PutRest {}
+            }
+        } else {
+            span { class: "fill" }
+        }
+        button { class: "btn plain lg", onclick: move |_| import.go(Step::Games), "Back" }
+        button { class: "btn pri lg", onclick: move |_| import.go(Step::Hours), "Next: hours" }
+    }
+}
+
+/// The same in the guide's own bar.
+#[component]
+pub fn GuideFinished() -> Element {
+    let (text, rest) = finished_text(use_context::<Import>());
+    rsx! {
+        div { class: "g-put",
+            b { role: "status", "{text}" }
+            if let Some(rest) = rest {
+                span { class: "soft", "{rest}" }
+                PutRest {}
+            }
+        }
+    }
+}
+
+/// Sends every game that isn't finished to one place.
+#[component]
+fn PutRest() -> Element {
+    let import = use_context::<Import>();
+    let rest: Vec<Status> = import.played().into_iter().map(|(_, st)| st).filter(|st| *st != Status::Finished).collect();
+    // Where all of them go, if that's one place.
+    let same = rest.first().copied().filter(|first| rest.iter().all(|st| st == first));
+    rsx! {
+        div { class: "row", role: "group", "aria-label": "Put the rest in",
+            for st in PLACES.into_iter().filter(|st| *st != Status::Finished) {
                 button {
                     key: "{st}",
                     class: if same == Some(st) { "btn on" } else { "btn" },
                     "aria-pressed": if same == Some(st) { "true" } else { "false" },
-                    onclick: move |_| import.picks.write().values_mut().for_each(|x| *x = st),
+                    onclick: move |_| import.put_rest(st),
                     "{st.label()}"
                 }
             }
@@ -638,7 +776,7 @@ fn PutAll() -> Element {
     }
 }
 
-// ---- 2. Hours ----
+// ---- 3. Hours ----
 
 #[component]
 pub fn HoursStep() -> Element {
@@ -768,7 +906,21 @@ fn HoursBar(finish: EventHandler<()>) -> Element {
     rsx! {
         h2 { if n > 0 { "{count_text(n)} to add" } else { "No games to add" } }
         span { class: "fill" }
-        button { class: "btn plain lg", disabled: saving, onclick: move |_| import.go(Step::Games), "Back" }
+        button { class: "btn plain lg", disabled: saving, onclick: move |_| import.go(if import.has_played() { Step::Finished } else { Step::Games }), "Back" }
         button { class: "btn pri lg", disabled: saving, onclick: move |_| finish.call(()), "{text}" }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_where_games_went() {
+        let first = Outcome { added: 7, filled: 3, places: [2, 0, 5, 0, 0] };
+        assert_eq!(first.added_text(), "7 games added: 2 in Finished, 5 in Backlog");
+        let both = first.and(Outcome { added: 1, filled: 0, places: [0, 1, 0, 0, 0] });
+        assert_eq!(both.added_text(), "8 games added: 2 in Finished, 1 in Playing, 5 in Backlog");
+        assert!(both.finished() && !Outcome { added: 1, filled: 1, places: [0, 0, 1, 0, 0] }.finished());
     }
 }

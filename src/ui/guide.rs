@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 
 use super::backloggd::{CheckStep, CopyStep, use_import};
 use super::cabinet::count_text;
-use super::import::{Frame, GamesStep, GuidePut, HoursStep, Import, Outcome};
+use super::import::{Frame, FinishedStep, GamesStep, GuideChecked, GuideFinished, HoursStep, Import, Outcome};
 use super::{AppState, icon_out, Modal, Rank, Rating, View, settings};
 use crate::config::RatingDisplay;
 use crate::cover_color;
@@ -31,6 +31,7 @@ enum Step {
     /// Linking the account.
     Steam,
     SteamGames,
+    SteamFinished,
     SteamHours,
     Done,
 }
@@ -41,7 +42,7 @@ impl Step {
     }
 
     fn is_steam(self) -> bool {
-        matches!(self, Step::Steam | Step::SteamGames | Step::SteamHours)
+        matches!(self, Step::Steam | Step::SteamGames | Step::SteamFinished | Step::SteamHours)
     }
 }
 
@@ -98,11 +99,7 @@ impl Guide {
             let Some(done) = import.save(state).await else { return };
             import.recheck(state);
             let before = *self.steam.peek();
-            self.steam.set(Outcome {
-                added: before.added + done.added,
-                filled: before.filled + done.filled,
-                finished: before.finished || done.finished,
-            });
+            self.steam.set(before.and(done));
             self.go(Step::Done);
         });
     }
@@ -164,7 +161,7 @@ pub fn FirstLaunch() -> Element {
                         Step::Backloggd => rsx! { CopyRatings {} },
                         Step::BackloggdCheck => rsx! { div { key: "{step:?}", class: "g-step wide", CheckStep {} } },
                         Step::Steam => rsx! { LinkSteam {} },
-                        Step::SteamGames | Step::SteamHours => rsx! { PickSteam {} },
+                        Step::SteamGames | Step::SteamFinished | Step::SteamHours => rsx! { PickSteam {} },
                         Step::Done => rsx! { Done {} },
                     }
                 }
@@ -463,7 +460,7 @@ fn SaveAndLink(steam_key: Signal<String>, profile: Signal<String>) -> Element {
     }
 }
 
-/// The import's two steps, with the guide's own bar below.
+/// The import's three steps, with the guide's own bar below.
 #[component]
 fn PickSteam() -> Element {
     let guide = use_context::<Guide>();
@@ -480,16 +477,23 @@ fn PickSteam() -> Element {
                 }
                 button {
                     class: "step",
+                    "aria-current": if step == Step::SteamFinished { Some("step") } else { None },
+                    disabled: !import.has_played(),
+                    onclick: move |_| if step != Step::SteamFinished { guide.go(Step::SteamFinished) },
+                    "2. Finished"
+                }
+                button {
+                    class: "step",
                     "aria-current": if step == Step::SteamHours { Some("step") } else { None },
                     disabled: !import.has_hours(),
                     onclick: move |_| if step != Step::SteamHours { guide.go(Step::SteamHours) },
-                    "2. Hours"
+                    "3. Hours"
                 }
             }
-            if step == Step::SteamGames {
-                GamesStep {}
-            } else {
-                HoursStep {}
+            match step {
+                Step::SteamGames => rsx! { GamesStep {} },
+                Step::SteamFinished => rsx! { FinishedStep {} },
+                _ => rsx! { HoursStep {} },
             }
         }
     }
@@ -504,14 +508,14 @@ fn Done() -> Element {
     let platforms: Vec<MyPlatform> = state.platforms().list.into_iter().map(|t| t.platform).collect();
     let none = platforms.is_empty();
     let linked = import.is_open();
-    let Outcome { added, filled, .. } = (guide.steam)();
+    let outcome = (guide.steam)();
+    let Outcome { added, filled, .. } = outcome;
     let rated = (guide.backloggd)();
     let steam = match (added, filled) {
         (0, m) if m > 0 => format!("Hours filled in for {}", count_text(m)),
         (0, _) if linked => "Linked, no games added".to_string(),
         (0, _) => "Not linked".to_string(),
-        (n, 0) => format!("{} added", count_text(n)),
-        (n, m) => format!("{} added, hours filled in for {m}", count_text(n)),
+        _ => outcome.added_text(),
     };
     rsx! {
         div { class: "g-step", style: "max-width: 900px",
@@ -621,6 +625,8 @@ fn Foot() -> Element {
         Step::Steam => "Not now".to_string(),
         Step::Backloggd if copied > 0 => "Next: check them".to_string(),
         Step::BackloggdCheck => ratings.last_button(),
+        Step::SteamGames if import.has_played() => "Next: which you finished".to_string(),
+        Step::SteamFinished => "Next: hours".to_string(),
         Step::SteamGames if import.has_hours() => if checked > 0 { "Next: hours" } else { "Skip to hours" }.to_string(),
         Step::SteamGames if checked > 0 => import.last_button(),
         Step::SteamHours => import.last_button(),
@@ -637,6 +643,8 @@ fn Foot() -> Element {
         Step::Backloggd if copied > 0 => guide.go(Step::BackloggdCheck),
         Step::BackloggdCheck if to_add > 0 => guide.add_ratings(state, ratings, import),
         Step::Backloggd | Step::BackloggdCheck => guide.after_ratings(state, import),
+        Step::SteamGames if import.has_played() => guide.go(Step::SteamFinished),
+        Step::SteamFinished => guide.go(Step::SteamHours),
         Step::SteamGames if import.has_hours() => guide.go(Step::SteamHours),
         Step::SteamGames if checked == 0 => guide.go(Step::Done),
         Step::SteamGames | Step::SteamHours => guide.add_games(state, import),
@@ -655,7 +663,8 @@ fn Foot() -> Element {
         Step::Backloggd => guide.go(Step::BackloggdAsk),
         Step::BackloggdCheck => guide.go(Step::Backloggd),
         Step::Steam | Step::SteamGames | Step::Done => guide.go_backloggd(ratings),
-        Step::SteamHours => guide.go(Step::SteamGames),
+        Step::SteamHours if import.has_played() => guide.go(Step::SteamFinished),
+        Step::SteamFinished | Step::SteamHours => guide.go(Step::SteamGames),
     };
     let hint = match step {
         Step::Done => "",
@@ -700,10 +709,10 @@ fn Foot() -> Element {
                 }
             }
             div { class: "slab g-slab",
-                if step == Step::SteamGames {
-                    GuidePut {}
-                } else {
-                    span { class: "soft", "{hint}" }
+                match step {
+                    Step::SteamGames => rsx! { GuideChecked {} },
+                    Step::SteamFinished => rsx! { GuideFinished {} },
+                    _ => rsx! { span { class: "soft", "{hint}" } },
                 }
                 button { class: "btn plain lg", disabled: saving, onclick: go_back, "Back" }
                 if step != Step::BackloggdAsk {

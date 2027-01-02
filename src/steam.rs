@@ -75,11 +75,6 @@ impl Link {
     }
 }
 
-/// Where an imported game goes unless something else is picked.
-pub fn first_place(minutes: i64) -> Status {
-    if hours(minutes).is_some() { Status::Finished } else { Status::Backlog }
-}
-
 /// Everything found on the account, held until the import is confirmed.
 /// No game is saved before that.
 #[derive(Clone, PartialEq, Default)]
@@ -438,7 +433,6 @@ mod tests {
         assert_eq!(here, [on_pc, on_switch, by_hand]);
         let seen: Vec<_> = new.iter().map(|f| (f.appid, f.minutes, f.game.title.as_str(), f.wished)).collect();
         assert_eq!(seen, [(51, 600, "IGDB 5", None), (30, 0, "IGDB 3", Some(wished)), (70, 0, "IGDB 7", None), (60, 900, "Steam 60", None)]);
-        assert_eq!((first_place(600), first_place(2), first_place(0)), (Status::Finished, Status::Backlog, Status::Backlog));
         assert!(new.iter().all(|f| f.game.owned_on == [PC]));
 
         // One of them comes in some other way, without a platform.
