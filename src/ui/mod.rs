@@ -689,4 +689,17 @@ mod tests {
         assert_eq!(ids(mine.can_run(&[5, 6])), [6, 5]);
         assert_eq!(ids(mine.can_run(&[])), [6, 5]);
     }
+
+    /// The second of two would quietly replace the first.
+    #[test]
+    fn scripts_name_each_function_once() {
+        for script in [TILT_JS, FLIGHT_JS, DRAG_JS] {
+            let mut names: Vec<&str> = script.split("\n  function ").skip(1).filter_map(|rest| rest.split('(').next()).collect();
+            let all = names.len();
+            names.sort_unstable();
+            names.dedup();
+            assert!(all > 0);
+            assert_eq!(names.len(), all);
+        }
+    }
 }

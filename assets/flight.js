@@ -171,7 +171,7 @@ if (!window.gtFlight) window.gtFlight = (() => {
   }
 
   // The page is closed: show the box on its shelf in the same frame.
-  function land(me) {
+  function home(me) {
     const btn = boxOf(me.id);
     me.ov.style.visibility = 'hidden';
     if (btn) btn.style.transition = 'none';
@@ -185,7 +185,7 @@ if (!window.gtFlight) window.gtFlight = (() => {
     if (!me) return Promise.resolve(true);
     return me.done ??= new Promise((resolve) => {
       me.resolve = resolve;
-      const finish = () => { land(me); resolve(true); };
+      const finish = () => { home(me); resolve(true); };
       const { ov } = me, btn = boxOf(me.id), wasOut = me.phase === 'out';
       me.phase = 'back';
       ov.style.pointerEvents = 'none';
